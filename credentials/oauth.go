@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/oauth"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/oauth"
 )
 
 // OAuthRefresher performs the actual OAuth 2.0 token refresh
@@ -260,11 +260,7 @@ type oauthAdapter struct {
 	policy    EgressPolicy
 }
 
-var _ gen.Oauth = (*oauthAdapter)(nil)
-
-func newOAuthAdapter(store Store, refresher OAuthRefresher, policy EgressPolicy) *oauthAdapter {
-	return &oauthAdapter{store: store, refresher: refresher, policy: policy}
-}
+var _ gen.Impl = (*oauthAdapter)(nil)
 
 // Refresh resolves the credential by name, verifies it's an OAuth2
 // entry, and rotates the access token via [rotateAccessToken].
@@ -277,27 +273,27 @@ func newOAuthAdapter(store Store, refresher OAuthRefresher, policy EgressPolicy)
 //	refresh token slot empty        → not-configured
 //	upstream refresh fails or store
 //	  rejects the write             → refresh-failed(message)
-func (a *oauthAdapter) Refresh(ctx context.Context, name string) (gen.Result_OauthError, error) {
+func (a *oauthAdapter) Refresh(ctx context.Context, name string) error {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return gen.Result_OauthErrorErr{Value: gen.OauthErrorNotConfigured{}}, nil
+			return gen.OauthErrorNotConfigured{}
 		}
-		return gen.Result_OauthErrorErr{Value: gen.OauthErrorRefreshFailed{Value: err.Error()}}, nil
+		return gen.OauthErrorRefreshFailed{Value: err.Error()}
 	}
 	if _, ok := desc.Meta.(OAuth2Meta); !ok {
-		return gen.Result_OauthErrorErr{Value: gen.OauthErrorNotOauth{}}, nil
+		return gen.OauthErrorNotOauth{}
 	}
 	if _, err := rotateAccessToken(ctx, a.store, a.refresher, a.policy, desc.ID); err != nil {
 		// ErrNotFound (and the ErrSecretNotSet that wraps it)
 		// at this layer means the refresh token slot was empty —
 		// the credential isn't usable for refresh.
 		if errors.Is(err, ErrNotFound) {
-			return gen.Result_OauthErrorErr{Value: gen.OauthErrorNotConfigured{}}, nil
+			return gen.OauthErrorNotConfigured{}
 		}
-		return gen.Result_OauthErrorErr{Value: gen.OauthErrorRefreshFailed{Value: err.Error()}}, nil
+		return gen.OauthErrorRefreshFailed{Value: err.Error()}
 	}
-	return gen.Result_OauthErrorOk{}, nil
+	return nil
 }
 
 // rotateAccessToken performs the OAuth 2.0 refresh mechanics for

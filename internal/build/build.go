@@ -9,14 +9,14 @@
 // §5 sequentially:
 //
 //	Phase 1: import-scan       (Go)
-//	Phase 2: resolve-and-fetch (deno-npm.wasm,  via wacogo)
-//	Phase 3: typecheck         (typecheck.wasm, via wacogo) — skippable
+//	Phase 2: resolve-and-fetch (deno-npm.wasm,  via gotime)
+//	Phase 3: typecheck         (typecheck.wasm, via gotime) — skippable
 //	Phase 4: bundle            (esbuild Go lib)
-//	Phase 5: manifest-extract  (runtime.IntrospectParticle, via wacogo)
+//	Phase 5: manifest-extract  (runtime.IntrospectParticle, via gotime)
 //	Phase 6: assemble          (Go)
 //
 // The wasm-backed phases are embedded into the binary at compile time
-// — see internal/build/wacogo/embed and the `go generate` /
+// — see internal/build/components/embed and the `go generate` /
 // `make embed` flow.
 package build
 
@@ -31,9 +31,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/tetratelabs/wazero"
-
-	"github.com/partite-ai/particles/internal/build/wacogo"
+	"github.com/partite-ai/particles/internal/build/components"
 	"github.com/partite-ai/particles/internal/bundle"
 	"github.com/partite-ai/particles/internal/importscan"
 	"github.com/partite-ai/particles/internal/memfs"
@@ -74,14 +72,12 @@ type Options struct {
 	// nil to keep builds silent. See [Reporter] for the protocol.
 	Reporter Reporter
 
-	// CompilationCache, when non-nil, persists compiled wasm
-	// modules across Build invocations. Pluggable on purpose: the
-	// CLI builds a disk-backed cache in the user cache dir;
-	// library callers either leave this nil (no caching — same
-	// behavior the build has always had) or supply their own
-	// `wazero.CompilationCache` (in-memory across long-lived host
-	// processes, custom storage, …).
-	CompilationCache wazero.CompilationCache
+	// CacheDir is the directory compiled wasm is kept in across
+	// Build invocations and processes: the CLI uses one in the user
+	// cache dir. Empty compiles the build components and language
+	// runtime in every Build, which takes seconds. The directory is
+	// trusted: what's in it runs as native code.
+	CacheDir string
 }
 
 // Result is what Build returns on success.
@@ -207,8 +203,8 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		return nil, &Error{Cause: errors.New("Options.Source is required")}
 	}
 
-	comps, err := wacogo.NewWithOptions(ctx, wacogo.Options{
-		CompilationCache: opts.CompilationCache,
+	comps, err := components.NewWithOptions(ctx, components.Options{
+		CacheDir: opts.CacheDir,
 	})
 	if err != nil {
 		return nil, &Error{Cause: err}
@@ -237,7 +233,7 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 // buildJS runs the JS/TS pipeline — the original six phases. Split
 // out from Build so the Python path can sit alongside without
 // language-conditional plumbing in every phase.
-func buildJS(ctx context.Context, opts Options, comps *wacogo.Components, entry string) (*Result, error) {
+func buildJS(ctx context.Context, opts Options, comps *components.Components, entry string) (*Result, error) {
 	var (
 		logs     []Log
 		warnings []Diagnostic
@@ -271,7 +267,7 @@ func buildJS(ctx context.Context, opts Options, comps *wacogo.Components, entry 
 	// builtins — see internal/nodebuiltins — not fetched here.
 	npmDeps := scan.NpmDeps
 	var nodeModules fs.FS
-	var resolvedPkgs []wacogo.ResolvedPackage
+	var resolvedPkgs []components.ResolvedPackage
 	if len(npmDeps) > 0 {
 		phaseStart(opts, PhaseResolveAndFetch)
 		// onPackage fires per package as the deno-npm component's
@@ -309,7 +305,7 @@ func buildJS(ctx context.Context, opts Options, comps *wacogo.Components, entry 
 		}
 		var fatal []Diagnostic
 		for _, d := range cr.Diagnostics {
-			liftedAsError := d.Severity == wacogo.SeverityError
+			liftedAsError := d.Severity == components.SeverityError
 			lifted := liftDiagnostic(PhaseTypecheck, d)
 			if liftedAsError {
 				fatal = append(fatal, lifted)
@@ -568,7 +564,7 @@ func wrapBundleError(err error, logs []Log) *Error {
 	return &Error{Phase: PhaseBundle, Logs: logs, Cause: err}
 }
 
-func liftDiagnostic(phase Phase, d wacogo.Diagnostic) Diagnostic {
+func liftDiagnostic(phase Phase, d components.Diagnostic) Diagnostic {
 	return Diagnostic{
 		Phase:   phase,
 		File:    d.File,
@@ -579,7 +575,7 @@ func liftDiagnostic(phase Phase, d wacogo.Diagnostic) Diagnostic {
 	}
 }
 
-// stderrCarrier is the small interface satisfied by every wacogo phase
+// stderrCarrier is the small interface satisfied by every wasm phase
 // result that captures stderr. Lets appendLog stay phase-agnostic.
 type stderrCarrier interface {
 	stderrBytes() []byte
@@ -593,11 +589,11 @@ func appendLog(logs []Log, phase Phase, carrier any) []Log {
 	}
 	var b []byte
 	switch v := carrier.(type) {
-	case *wacogo.CheckResult:
+	case *components.CheckResult:
 		if v != nil {
 			b = v.Stderr
 		}
-	case *wacogo.ResolveResult:
+	case *components.ResolveResult:
 		if v != nil {
 			b = v.Stderr
 		}
@@ -783,7 +779,7 @@ type buildInfoResolve struct {
 // Bumped when particle:host's WIT contract gets a major-version bump.
 const runtimeAPIVersion = "0.1.0"
 
-func encodeBuildInfo(scan *importscan.Result, resolved []wacogo.ResolvedPackage) ([]byte, error) {
+func encodeBuildInfo(scan *importscan.Result, resolved []components.ResolvedPackage) ([]byte, error) {
 	info := buildInfo{
 		BuildTime:    time.Now().UTC().Format(time.RFC3339),
 		RuntimeAPI:   runtimeAPIVersion,

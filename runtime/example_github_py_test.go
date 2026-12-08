@@ -10,6 +10,7 @@ import (
 	"testing"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/runtime"
 )
 
@@ -41,7 +42,7 @@ func TestExample_GithubPy(t *testing.T) {
 	// duplicating its contents inline.
 	src := os.DirFS(filepath.Dir(srcPath))
 
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})

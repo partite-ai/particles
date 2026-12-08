@@ -12,12 +12,10 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/partite-ai/wacogo"
-
+	"github.com/mpoindexter/gotime"
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
-	"github.com/partite-ai/particles/kv"
 	kvmem "github.com/partite-ai/particles/kv/memory"
 	"github.com/partite-ai/particles/runtime"
 )
@@ -48,26 +46,18 @@ func run() error {
 	}
 	fmt.Println("build: ok")
 
-	engine := wacogo.NewEngine(ctx)
-	defer engine.Close(ctx)
-	credMgr, err := credentials.NewManager(ctx, credentials.ManagerConfig{Engine: engine})
+	engine, err := gotime.NewEngine()
 	if err != nil {
-		return fmt.Errorf("credentials manager: %w", err)
+		return fmt.Errorf("engine: %w", err)
 	}
-	defer credMgr.Close(ctx)
-	kvMgr, err := kv.NewManager(ctx, kv.ManagerConfig{Engine: engine})
-	if err != nil {
-		return fmt.Errorf("kv manager: %w", err)
-	}
-	defer kvMgr.Close(ctx)
-
-	rt, err := runtime.New(ctx, runtime.Config{
-		Engine: engine, Credentials: credMgr, KV: kvMgr,
+	rt, err := runtime.New(runtime.Config{
+		Engine:      engine,
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
 	})
 	if err != nil {
 		return fmt.Errorf("runtime.New: %w", err)
 	}
-	defer rt.Close(ctx)
+	defer rt.Close()
 
 	credStore := credmem.New().Scoped("aiohttp-test")
 	kvStore := kvmem.New().Scoped("aiohttp-test")

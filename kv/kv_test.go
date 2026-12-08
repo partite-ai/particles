@@ -6,9 +6,10 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/partite-ai/wacogo"
+	"github.com/mpoindexter/gotime"
+	"github.com/mpoindexter/gotime/component"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/kv"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/kv"
 )
 
 // fakeStore is the in-test kv.Store. Behavior is pluggable via
@@ -49,49 +50,29 @@ func (s *fakeStore) List(ctx context.Context, prefix string) ([]string, error) {
 }
 
 // -----------------------------------------------------------------------------
-// Manager lifecycle
+// Host
 // -----------------------------------------------------------------------------
 
-func TestManager_NewInstance(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	defer mgr.Close(ctx)
-
-	inst, err := mgr.NewInstance(ctx, &fakeStore{})
-	if err != nil {
-		t.Fatalf("NewInstance: %v", err)
-	}
-	defer inst.Close(ctx)
-	if inst.Core() == nil {
-		t.Error("instance core is nil")
+func TestNewHost_RejectsNilStore(t *testing.T) {
+	if _, err := NewHost(nil); err == nil {
+		t.Error("expected error for nil store")
 	}
 }
 
-func TestNewManager_RejectsMissingFields(t *testing.T) {
-	if _, err := NewManager(context.Background(), ManagerConfig{}); err == nil {
-		t.Error("expected error when Engine is nil")
-	}
-}
-
-func TestManager_RejectsNilStore(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
+// Define must accept the generated bindings against a fresh linker.
+func TestDefine(t *testing.T) {
+	e, err := gotime.NewEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer mgr.Close(ctx)
-
-	if _, err := mgr.NewInstance(ctx, nil); err == nil {
-		t.Error("expected error for nil store")
+	l := component.NewLinker(e)
+	defer l.Close()
+	h, err := NewHost(&fakeStore{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Define(l, func(*gotime.Store) *Host { return h }); err != nil {
+		t.Fatalf("Define: %v", err)
 	}
 }
 
@@ -108,31 +89,26 @@ func TestAdapter_Get_Found(t *testing.T) {
 			return "v1", true, nil
 		},
 	}
-	a := newAdapter(store)
-	res, err := a.Get(context.Background(), "k1")
+	a := &adapter{store: store}
+	got, err := a.Get(context.Background(), "k1")
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
-	ok, isOk := res.(gen.ResultOptionStringKvErrorOk)
-	if !isOk {
-		t.Fatalf("got %T, want Ok", res)
-	}
-	if !ok.Value.IsSome || ok.Value.Value != "v1" {
-		t.Errorf("got %+v, want Some(v1)", ok.Value)
+	if got != component.Some("v1") {
+		t.Errorf("got %+v, want Some(v1)", got)
 	}
 }
 
-// Missing key → Ok(None), NOT an error variant. The runtime
-// surfaces option<string>::none to the particle as undefined.
+// Missing key → none, NOT an error. The runtime surfaces
+// option<string>::none to the particle as undefined.
 func TestAdapter_Get_NotFound(t *testing.T) {
-	a := newAdapter(&fakeStore{})
-	res, _ := a.Get(context.Background(), "missing")
-	ok, isOk := res.(gen.ResultOptionStringKvErrorOk)
-	if !isOk {
-		t.Fatalf("got %T, want Ok", res)
+	a := &adapter{store: &fakeStore{}}
+	got, err := a.Get(context.Background(), "missing")
+	if err != nil {
+		t.Fatalf("Get: %v", err)
 	}
-	if ok.Value.IsSome {
-		t.Errorf("expected None, got Some(%q)", ok.Value.Value)
+	if got.Some {
+		t.Errorf("expected None, got Some(%q)", got.Val)
 	}
 }
 
@@ -142,12 +118,11 @@ func TestAdapter_Get_StorageError(t *testing.T) {
 			return "", false, errors.New("disk full")
 		},
 	}
-	a := newAdapter(store)
-	res, _ := a.Get(context.Background(), "k")
-	errRes := res.(gen.ResultOptionStringKvErrorErr)
-	se, ok := errRes.Value.(gen.KvErrorStorageError)
+	a := &adapter{store: store}
+	_, err := a.Get(context.Background(), "k")
+	se, ok := err.(gen.KvErrorStorageError)
 	if !ok {
-		t.Fatalf("got %T, want StorageError", errRes.Value)
+		t.Fatalf("got %T, want StorageError", err)
 	}
 	if se.Value != "disk full" {
 		t.Errorf("message = %q", se.Value)
@@ -164,10 +139,9 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 				return nil
 			},
 		}
-		a := newAdapter(store)
-		res, _ := a.Set(context.Background(), "k", "v")
-		if _, ok := res.(gen.Result_KvErrorOk); !ok {
-			t.Errorf("got %T, want Ok", res)
+		a := &adapter{store: store}
+		if err := a.Set(context.Background(), "k", "v"); err != nil {
+			t.Errorf("Set: %v", err)
 		}
 	})
 
@@ -175,11 +149,10 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 		store := &fakeStore{
 			setFn: func(_ context.Context, _, _ string) error { return ErrQuotaExceeded },
 		}
-		a := newAdapter(store)
-		res, _ := a.Set(context.Background(), "k", "v")
-		errRes := res.(gen.Result_KvErrorErr)
-		if _, ok := errRes.Value.(gen.KvErrorQuotaExceeded); !ok {
-			t.Errorf("got %T, want QuotaExceeded", errRes.Value)
+		a := &adapter{store: store}
+		err := a.Set(context.Background(), "k", "v")
+		if _, ok := err.(gen.KvErrorQuotaExceeded); !ok {
+			t.Errorf("got %T, want QuotaExceeded", err)
 		}
 	})
 
@@ -191,11 +164,10 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 				return errors.Join(ErrQuotaExceeded, errors.New("with context"))
 			},
 		}
-		a := newAdapter(store)
-		res, _ := a.Set(context.Background(), "k", "v")
-		errRes := res.(gen.Result_KvErrorErr)
-		if _, ok := errRes.Value.(gen.KvErrorQuotaExceeded); !ok {
-			t.Errorf("got %T, want QuotaExceeded for wrapped sentinel", errRes.Value)
+		a := &adapter{store: store}
+		err := a.Set(context.Background(), "k", "v")
+		if _, ok := err.(gen.KvErrorQuotaExceeded); !ok {
+			t.Errorf("got %T, want QuotaExceeded for wrapped sentinel", err)
 		}
 	})
 
@@ -203,12 +175,11 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 		store := &fakeStore{
 			setFn: func(_ context.Context, _, _ string) error { return errors.New("boom") },
 		}
-		a := newAdapter(store)
-		res, _ := a.Set(context.Background(), "k", "v")
-		errRes := res.(gen.Result_KvErrorErr)
-		se, ok := errRes.Value.(gen.KvErrorStorageError)
+		a := &adapter{store: store}
+		err := a.Set(context.Background(), "k", "v")
+		se, ok := err.(gen.KvErrorStorageError)
 		if !ok {
-			t.Fatalf("got %T, want StorageError", errRes.Value)
+			t.Fatalf("got %T, want StorageError", err)
 		}
 		if se.Value != "boom" {
 			t.Errorf("message = %q", se.Value)
@@ -219,11 +190,10 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 		// The runtime swaps in NewDeniedTrapStore when the
 		// manifest doesn't declare kv; every operation through
 		// that Store should surface as kv-error::not-declared.
-		a := newAdapter(NewDeniedTrapStore())
-		res, _ := a.Set(context.Background(), "k", "v")
-		errRes := res.(gen.Result_KvErrorErr)
-		if _, ok := errRes.Value.(gen.KvErrorNotDeclared); !ok {
-			t.Errorf("got %T, want NotDeclared", errRes.Value)
+		a := &adapter{store: NewDeniedTrapStore()}
+		err := a.Set(context.Background(), "k", "v")
+		if _, ok := err.(gen.KvErrorNotDeclared); !ok {
+			t.Errorf("got %T, want NotDeclared", err)
 		}
 	})
 
@@ -235,11 +205,10 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 				return errors.Join(ErrNotDeclared, errors.New("with context"))
 			},
 		}
-		a := newAdapter(store)
-		res, _ := a.Set(context.Background(), "k", "v")
-		errRes := res.(gen.Result_KvErrorErr)
-		if _, ok := errRes.Value.(gen.KvErrorNotDeclared); !ok {
-			t.Errorf("got %T, want NotDeclared for wrapped sentinel", errRes.Value)
+		a := &adapter{store: store}
+		err := a.Set(context.Background(), "k", "v")
+		if _, ok := err.(gen.KvErrorNotDeclared); !ok {
+			t.Errorf("got %T, want NotDeclared for wrapped sentinel", err)
 		}
 	})
 }
@@ -253,10 +222,9 @@ func TestAdapter_Delete(t *testing.T) {
 			return nil
 		},
 	}
-	a := newAdapter(store)
-	res, _ := a.Delete(context.Background(), "k")
-	if _, ok := res.(gen.Result_KvErrorOk); !ok {
-		t.Errorf("got %T, want Ok", res)
+	a := &adapter{store: store}
+	if err := a.Delete(context.Background(), "k"); err != nil {
+		t.Errorf("Delete: %v", err)
 	}
 }
 
@@ -270,14 +238,13 @@ func TestAdapter_List_Ok(t *testing.T) {
 			return want, nil
 		},
 	}
-	a := newAdapter(store)
-	res, _ := a.List(context.Background(), "pre")
-	ok, isOk := res.(gen.ResultListStringKvErrorOk)
-	if !isOk {
-		t.Fatalf("got %T, want Ok", res)
+	a := &adapter{store: store}
+	got, err := a.List(context.Background(), "pre")
+	if err != nil {
+		t.Fatalf("List: %v", err)
 	}
-	if !reflect.DeepEqual(ok.Value, want) {
-		t.Errorf("List = %v, want %v", ok.Value, want)
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("List = %v, want %v", got, want)
 	}
 }
 
@@ -288,14 +255,13 @@ func TestAdapter_List_NilNormalizedToEmpty(t *testing.T) {
 	store := &fakeStore{
 		listFn: func(_ context.Context, _ string) ([]string, error) { return nil, nil },
 	}
-	a := newAdapter(store)
-	res, _ := a.List(context.Background(), "")
-	ok := res.(gen.ResultListStringKvErrorOk)
-	if ok.Value == nil {
+	a := &adapter{store: store}
+	got, _ := a.List(context.Background(), "")
+	if got == nil {
 		t.Error("expected non-nil empty slice")
 	}
-	if len(ok.Value) != 0 {
-		t.Errorf("length = %d, want 0", len(ok.Value))
+	if len(got) != 0 {
+		t.Errorf("length = %d, want 0", len(got))
 	}
 }
 
@@ -303,10 +269,10 @@ func TestAdapter_List_StorageError(t *testing.T) {
 	store := &fakeStore{
 		listFn: func(_ context.Context, _ string) ([]string, error) { return nil, errors.New("boom") },
 	}
-	a := newAdapter(store)
-	res, _ := a.List(context.Background(), "")
-	if _, ok := res.(gen.ResultListStringKvErrorErr); !ok {
-		t.Errorf("got %T, want Err", res)
+	a := &adapter{store: store}
+	_, err := a.List(context.Background(), "")
+	if _, ok := err.(gen.KvErrorStorageError); !ok {
+		t.Errorf("got %T, want StorageError", err)
 	}
 }
 
@@ -318,18 +284,13 @@ func TestAdapter_ScopedByStore(t *testing.T) {
 	}
 	storeB := &fakeStore{}
 
-	a := newAdapter(storeA)
-	b := newAdapter(storeB)
+	a := &adapter{store: storeA}
+	b := &adapter{store: storeB}
 
-	resA, _ := a.Get(context.Background(), "k")
-	okA := resA.(gen.ResultOptionStringKvErrorOk)
-	if !okA.Value.IsSome || okA.Value.Value != "from-a" {
-		t.Errorf("a got %+v, want Some(from-a)", okA.Value)
+	if got, _ := a.Get(context.Background(), "k"); got != component.Some("from-a") {
+		t.Errorf("a got %+v, want Some(from-a)", got)
 	}
-
-	resB, _ := b.Get(context.Background(), "k")
-	okB := resB.(gen.ResultOptionStringKvErrorOk)
-	if okB.Value.IsSome {
-		t.Errorf("b got %+v, want None", okB.Value)
+	if got, _ := b.Get(context.Background(), "k"); got.Some {
+		t.Errorf("b got %+v, want None", got)
 	}
 }

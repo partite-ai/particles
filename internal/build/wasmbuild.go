@@ -7,7 +7,7 @@ import (
 	"io/fs"
 	"time"
 
-	"github.com/partite-ai/particles/internal/build/wacogo"
+	"github.com/partite-ai/particles/internal/build/components"
 	"github.com/partite-ai/particles/internal/memfs"
 	"github.com/partite-ai/particles/runtime"
 )
@@ -27,7 +27,7 @@ import (
 //
 // Native build chains pick how they name their wasm; the build
 // just takes whatever path the caller hands over.
-func buildWasm(ctx context.Context, opts Options, comps *wacogo.Components) (*Result, error) {
+func buildWasm(ctx context.Context, opts Options, comps *components.Components) (*Result, error) {
 	phaseStart(opts, PhaseBundle)
 	componentBytes, err := fs.ReadFile(opts.Source, opts.Component)
 	if err != nil {

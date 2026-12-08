@@ -9,11 +9,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/partite-ai/wacogo"
-
+	"github.com/mpoindexter/gotime"
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/kv"
 	kvmem "github.com/partite-ai/particles/kv/memory"
 	"github.com/partite-ai/particles/runtime"
@@ -25,7 +25,7 @@ import (
 func buildParticle(t *testing.T, source string) *build.Result {
 	t.Helper()
 	src := fstest.MapFS{"Particlefile.ts": &fstest.MapFile{Data: []byte(source)}}
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -40,29 +40,8 @@ func buildParticle(t *testing.T, source string) *build.Result {
 // callers pass straight into Runtime.NewParticle.
 func newRuntime(t *testing.T, ctx context.Context) (*runtime.Runtime, credentials.Store, kv.Store, func()) {
 	t.Helper()
-	e := wacogo.NewEngine(ctx)
-	credMgr, err := credentials.NewManager(ctx, credentials.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("credentials.NewManager: %v", err)
-	}
-	kvMgr, err := kv.NewManager(ctx, kv.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("kv.NewManager: %v", err)
-	}
-	rt, err := runtime.New(ctx, runtime.Config{
-		Engine:      e,
-		Credentials: credMgr,
-		KV:          kvMgr,
-	})
-	if err != nil {
-		t.Fatalf("runtime.New: %v", err)
-	}
-	cleanup := func() {
-		_ = rt.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = e.Close(ctx)
-	}
+	rt := newTestRuntimeCore(t)
+	cleanup := func() { _ = rt.Close() }
 	return rt, credmem.New().Scoped("test"), kvmem.New().Scoped("test"), cleanup
 }
 
@@ -577,16 +556,36 @@ func TestRuntime_Ping_Implemented(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 func TestRuntime_New_RejectsMissingDeps(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
+	e, err := gotime.NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := runtime.New(ctx, runtime.Config{}); err == nil {
+	if _, err := runtime.New(runtime.Config{}); err == nil {
 		t.Error("expected error for empty Config")
 	}
-	if _, err := runtime.New(ctx, runtime.Config{Engine: e}); err == nil {
+	if _, err := runtime.New(runtime.Config{Engine: e}); err == nil {
 		t.Error("expected error for missing managers")
 	}
+}
+
+// newTestRuntimeCore makes a runtime on a fresh engine, compiling
+// through the tests' wasm cache.
+func newTestRuntimeCore(t *testing.T) *runtime.Runtime {
+	t.Helper()
+	e, err := gotime.NewEngine()
+	if err != nil {
+		t.Fatalf("gotime.NewEngine: %v", err)
+	}
+	rt, err := runtime.New(runtime.Config{
+		Engine:      e,
+		CacheDir:    testcache.Dir(t),
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
+	})
+	if err != nil {
+		t.Fatalf("runtime.New: %v", err)
+	}
+	return rt
 }
 
 func TestRuntime_NewParticle_RejectsBadFS(t *testing.T) {

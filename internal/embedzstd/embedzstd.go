@@ -1,6 +1,6 @@
 // Package embedzstd reads zstd-compressed wasm artifacts baked into the
 // binary via go:embed. Single decompression call lives here so the
-// `runtime` and `internal/build/wacogo` packages don't each need to
+// `runtime` and `internal/build/components` packages don't each need to
 // know the artifact format — they just hand over the embed.FS plus
 // the path of a `.wasm.zst` and get the raw wasm bytes back.
 //

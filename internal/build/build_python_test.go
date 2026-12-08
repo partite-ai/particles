@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 )
 
 // End-to-end Python build: a Particlefile.py with no third-party
@@ -43,7 +44,7 @@ particle = Particle(
 		"Particlefile.py": &fstest.MapFile{Data: []byte(source)},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -128,7 +129,7 @@ particle = Particle(
 		"Particlefile.py": &fstest.MapFile{Data: []byte(source)},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -180,7 +181,7 @@ from particle.manifest import Particle
 particle = Particle(name="x", description="", version="0.1.0")
 `
 	src := fstest.MapFS{"Particlefile.py": &fstest.MapFile{Data: []byte(source)}}
-	_, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err == nil {
 		t.Fatal("expected error for malformed PEP 723 block")
 	}
@@ -219,7 +220,7 @@ particle = Particle(
 )
 `
 	src := fstest.MapFS{"Particlefile.py": &fstest.MapFile{Data: []byte(source)}}
-	res, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}

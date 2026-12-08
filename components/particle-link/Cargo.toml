@@ -1,0 +1,18 @@
+[package]
+name = "particle-link"
+version = "0.1.0"
+edition = "2024"
+publish = false
+description = "Links the Python engine with a particle's native libraries: `prepare` at particle build, `link` when the runtime first runs the particle. A wasm32-wasip2 command the runtime runs under gotime."
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+wasm-encoder = { version = "0.254", features = ["wasmparser"] }
+wasmparser = "0.254"
+# Pinned exactly: a linked component's layout, which split.rs rewrites,
+# is wit-component's.
+wit-component = "=0.254.2"
+wit-parser = "=0.254.2"

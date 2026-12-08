@@ -6,15 +6,13 @@
 //!
 //!   - This crate compiles to a staticlib that the Makefile hand-
 //!     links into a PIC side module (`main.wasm`). main.wasm imports
-//!     libpython3.14.so / libc.so / libdl.so / wasi-emulated-* / the
-//!     init_dyld.so sibling, all composed at component-link time via
-//!     `wasm-tools component link --dl-openable`.
-//!   - libdl.so is supplied by components/dyld-libdl/ — its
-//!     dlopen/dlsym/dlclose/dlerror route through
-//!     `particle:host/dyld@0.1.0`.
-//!   - inject-capture post-processes the composed component so the
-//!     host's `dyld.initialize` handler can capture the union of
-//!     every embedded module's exports.
+//!     libpython3.14.so / libc.so / wasi-emulated-*; the engine is
+//!     those modules, plus libffi.so (src/libffi.c), listed in
+//!     engine.json.
+//!   - The engine is linked with a particle's native libraries into a
+//!     component by particle-link (components/particle-link), every
+//!     library dl-openable: wit-component's libdl.so, which the linker
+//!     adds, searches the table it hands over in __wasm_set_libraries.
 //!
 //! This file's scope is intentionally tight: bring Python up, load
 //! bootstrap.py, dispatch list-tools / call-tool / ping / get-manifest
@@ -30,7 +28,7 @@ mod host_module;
 // — so re-export the pymodule into this scope so the macro sees a bare ident.
 use host_module::_runtime_host;
 
-use core::ffi::{c_char, c_int, c_void, CStr};
+use core::ffi::{c_char, CStr};
 use std::ffi::CString;
 use std::sync::Once;
 
@@ -61,87 +59,6 @@ use exports::particle::runtime::manifest::{
 use exports::particle::runtime::tools::{
     ErrorDetail as ToolErrorDetail, Guest as ToolsGuest, ToolDef, ToolError,
 };
-
-use particle::host::dyld::{self as host_dyld, PreloadedLibrary, PreloadedSymbol};
-
-// -- libdl interface (resolved at composition time via libdl.so) -----------
-
-// libdl.so (components/dyld-libdl built with `canonical-dyld`) exports
-// these. wasm-ld emits them as env imports; `wasm-tools component
-// link` wires them to libdl.so's exports during composition.
-//
-// `dlerror` is the only one this skeleton invokes (via last_dlerror).
-// The other three are kept for iteration N+1 — once we wire native
-// extension loading via dlopen+dlsym(PyInit_*) we'll surface them.
-#[allow(dead_code)]
-extern "C" {
-    fn dlopen(name: *const c_char, flags: c_int) -> *mut c_void;
-    fn dlsym(handle: *mut c_void, sym: *const c_char) -> *mut c_void;
-    fn dlclose(handle: *mut c_void) -> c_int;
-    fn dlerror() -> *const c_char;
-}
-
-#[allow(dead_code)]
-fn last_dlerror() -> String {
-    let p = unsafe { dlerror() };
-    if p.is_null() {
-        "(no dlerror message)".into()
-    } else {
-        unsafe { CStr::from_ptr(p) }.to_string_lossy().into_owned()
-    }
-}
-
-// -- __wasm_set_libraries shim --------------------------------------------
-//
-// The wasm-tools-generated init module's start fn calls this with a
-// pointer into our linear memory; we deserialize the LIBRARIES table
-// (format documented in wit-component's linking.rs:155-163) and hand
-// it to the host's dyld.set-libraries.
-
-#[no_mangle]
-pub unsafe extern "C" fn __wasm_set_libraries(ptr: *const u8) {
-    if ptr.is_null() {
-        return;
-    }
-    let libraries = read_libraries(ptr);
-    let _ = host_dyld::set_libraries(&libraries);
-}
-
-unsafe fn read_libraries(ptr: *const u8) -> Vec<PreloadedLibrary> {
-    let count = read_u32(ptr);
-    let lib_array_ptr = read_u32(ptr.add(4)) as *const u8;
-    let mut out = Vec::with_capacity(count as usize);
-    for i in 0..count {
-        let lib_ptr = lib_array_ptr.add((i as usize) * 16);
-        let name = read_name(lib_ptr);
-        let sym_count = read_u32(lib_ptr.add(8));
-        let sym_array_ptr = read_u32(lib_ptr.add(12)) as *const u8;
-        let mut symbols = Vec::with_capacity(sym_count as usize);
-        for j in 0..sym_count {
-            let sym_ptr = sym_array_ptr.add((j as usize) * 12);
-            symbols.push(PreloadedSymbol {
-                name: read_name(sym_ptr),
-                address: read_u32(sym_ptr.add(8)),
-            });
-        }
-        out.push(PreloadedLibrary { name, symbols });
-    }
-    out
-}
-
-#[inline]
-unsafe fn read_u32(p: *const u8) -> u32 {
-    core::ptr::read_unaligned(p as *const u32)
-}
-
-unsafe fn read_name(p: *const u8) -> String {
-    let length = read_u32(p) as usize;
-    let data = read_u32(p.add(4)) as *const u8;
-    let slice = core::slice::from_raw_parts(data, length);
-    // libdl LIBRARIES names are valid UTF-8 identifiers; lossy is
-    // defense in depth, not a real concern.
-    String::from_utf8_lossy(slice).into_owned()
-}
 
 // -- Python startup --------------------------------------------------------
 //

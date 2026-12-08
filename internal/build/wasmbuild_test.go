@@ -10,6 +10,7 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 )
 
 // wasmExamplePath points at the prebuilt fixture component
@@ -33,7 +34,7 @@ func TestBuild_Wasm_Component(t *testing.T) {
 		"component.wasm": &fstest.MapFile{Data: wasmBytes},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:    src,
 		Component: "component.wasm",
 	})

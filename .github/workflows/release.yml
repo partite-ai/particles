@@ -13,7 +13,7 @@
 # otherwise) and the tag is pinned to that commit on publish via
 # --target. The embedded artifacts are committed and picked up from
 # that tree: the wasm components under runtime/embed and
-# internal/build/wacogo/embed, and the Windows `particle link`
+# internal/build/components/embed, and the Windows `particle link`
 # launcher stubs under cmd/particle/winstub. Always rebuild & commit
 # those (`make` + `make win-trampoline`) BEFORE running this.
 #

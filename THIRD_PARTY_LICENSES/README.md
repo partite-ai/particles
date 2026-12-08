@@ -23,12 +23,13 @@ are not themselves redistributed.
 |---|---|
 | `particle` Go binary (shipped) | Go stdlib + every module in `go.mod` (direct + indirect) |
 | `runtime/embed/particle-js-runtime.wasm.zst` (shipped) | QuickJS, wasm-rquickjs runtime, Rust libstd, wit-bindgen runtime, our TS shim |
-| `runtime/embed/particle-python-runtime.wasm.zst` (shipped) | CPython 3.14 (dicej fork) and its bundled dependencies, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim |
+| `runtime/embed/python-engine/` (shipped) | The Python engine's modules: CPython 3.14 (dicej fork) and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
+| `runtime/embed/particle-link.wasm.zst` (shipped) | wit-component (including the libdl.so it links into every Python particle), wit-parser, wasmparser, wasm-encoder + transitive Rust crates, Rust libstd, our particle-link |
 | `runtime/embed/python3.14-stdlib.zip` (shipped) | CPython 3.14 standard library bytecode |
 | `runtime/embed/python-runtime-bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
-| `internal/build/wacogo/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
-| `internal/build/wacogo/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
-| `internal/build/wacogo/embed/particle-typecheck.wasm.zst` (shipped) | TypeScript compiler, QuickJS, wasm-rquickjs |
+| `internal/build/components/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
+| `internal/build/components/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
+| `internal/build/components/embed/particle-typecheck.wasm.zst` (shipped) | TypeScript compiler, QuickJS, wasm-rquickjs |
 | `cmd/particle/winstub/*/trampoline.exe.zst` (shipped) | Rust no_std stub + windows-sys (adapted from posy + uv) |
 | `internal/nodebuiltins/vendored/punycode/` (shipped) | Vendored npm `punycode` package |
 | esbuild CLI, wasm-tools, wasi-sdk, wasm-rquickjs, componentize-py | build-time only — not redistributed |
@@ -49,10 +50,9 @@ update. To regenerate inventory after a `go.mod` change, run
 | github.com/google/jsonschema-go | v0.4.3 | Apache-2.0 | `licenses/Apache-2.0.txt` — © Google LLC |
 | github.com/klauspost/compress | v1.18.6 | Apache-2.0 + BSD-3-Clause + MIT (per-subpackage) | `licenses/Apache-2.0.txt`, `licenses/BSD-3-Clause.txt`, `licenses/MIT.txt` — © Klaus Post, the Go Authors, et al. |
 | github.com/modelcontextprotocol/go-sdk | v1.6.0 | MIT | `licenses/MIT.txt` — © Anthropic, PBC and contributors |
-| github.com/partite-ai/wacogo | v0.0.0-20260601004924-5e687b021449 | GPL-3.0-or-later | (this project's owner; covered by repo LICENSE) |
+| github.com/mpoindexter/gotime | v0.0.0 (local `replace`) | (owner's project; no LICENSE file yet) | Embeds a compiled wasmtime/Cranelift runtime and its Rust dependencies: Apache-2.0 WITH LLVM-exception, `licenses/Apache-2.0-with-LLVM-exception.txt` — © Bytecode Alliance contributors. Transitive Rust crates not yet inventoried. |
 | github.com/spf13/cobra | v1.10.2 | Apache-2.0 | `licenses/Apache-2.0.txt` — © 2013 Steve Francia |
 | github.com/spf13/pflag | v1.0.9 | BSD-3-Clause | `licenses/BSD-3-Clause.txt` — © 2012 Alex Ogier, © 2012 The Go Authors |
-| github.com/tetratelabs/wazero | v1.11.1-0.20260511190115-a3374cf27a3a | Apache-2.0 | `licenses/Apache-2.0.txt` — © wazero authors |
 | github.com/zalando/go-keyring | v0.2.8 | MIT | `licenses/MIT.txt` — © Zalando SE |
 | github.com/danieljoos/wincred | v1.2.3 | MIT | `licenses/MIT.txt` — © 2016 Daniel Joos |
 | github.com/dustin/go-humanize | v1.0.1 | MIT | `licenses/MIT.txt` — © 2005-2008 Dustin Sallings |
@@ -81,7 +81,7 @@ text in `licenses/BSD-3-Clause.txt` covers it.
 
 ---
 
-## 3. CPython 3.14 and its bundled dependencies (in `particle-python-runtime.wasm` and `python3.14-stdlib.zip`)
+## 3. CPython 3.14 and its bundled dependencies (in `python-engine/` and `python3.14-stdlib.zip`)
 
 CPython 3.14 is redistributed as a fork (`github.com/dicej/cpython` at
 commit `0e13686da8bb881b059d35e23c32bcd2e6440099`) compiled to
@@ -115,7 +115,7 @@ All Rust components are compiled to wasm32-wasip2 and linked into one
 of the embedded wasm artifacts. Source crates are MIT, Apache-2.0,
 MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 
-### 4a. In `particle-python-runtime.wasm`
+### 4a. In the Python engine (`python-engine/main.wasm`)
 
 | Crate | License | Notes |
 |---|---|---|
@@ -123,7 +123,16 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | pyo3-ffi 0.27 | MIT OR Apache-2.0 | © PyO3 Project |
 | wit-bindgen 0.57 (runtime + macros) | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `python-runtime`, `dyld-libdl`, `libffi-wasi-bridge` crates | GPL-3.0-or-later | (this project) |
+| Our `python-runtime` crate, and `libffi.c` beside it | GPL-3.0-or-later | (this project) |
+
+### 4a′. In `particle-link.wasm`
+
+| Crate | License | Notes |
+|---|---|---|
+| wit-component, wit-parser, wasmparser, wasm-encoder, wasm-metadata 0.254 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| anyhow, serde, serde_json, sha2 and their transitive crates | MIT OR Apache-2.0 | see `cargo license` below |
+| Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
+| Our `particle-link` crate | GPL-3.0-or-later | (this project) |
 
 ### 4b. In `particle-js-runtime.wasm` and `particle-typecheck.wasm`
 
@@ -229,13 +238,13 @@ in this tree that carry a non-trivial NOTICE are:
   `notices/TypeScript-NOTICE.txt` if you intend to redistribute
   pre-built typecheck.wasm to third parties. For internal use only,
   the canonical Apache-2.0 text plus this acknowledgement suffices.
-- **wazero**, **klauspost/compress**, **cobra**, **mousetrap**,
+- **klauspost/compress**, **cobra**, **mousetrap**,
   **jsonschema-go**, **pep508_rs/pep440_rs**: no project-level
   NOTICE file at the version pinned in `go.mod` / `Cargo.toml` at
   the time of writing. Verify on `go.mod`/`Cargo.toml` bumps.
 - **HACL\*** (in CPython): NOTICE text included in
   `CPython-PSF-and-incorporated.txt`.
-- **wit-bindgen / wstd / wasm-rquickjs** (Bytecode Alliance): no
+- **wasmtime (via gotime) / wit-bindgen / wstd / wasm-rquickjs** (Bytecode Alliance): no
   separate NOTICE file required — the LLVM-exception variant of
   Apache-2.0 already covers the relevant cases.
 
@@ -278,8 +287,8 @@ go-licenses report ./... --template '{{.Name}},{{.LicenseName}},{{.LicenseURL}}\
 # Rust side, per component:
 cargo install cargo-license
 for c in components/deno-npm components/pip-resolve \
-         components/python-runtime components/dyld-libdl \
-         components/libffi-wasi-bridge components/win-trampoline; do
+         components/python-runtime components/particle-link \
+         components/win-trampoline; do
   echo "== $c =="
   cargo license --manifest-path "$c/Cargo.toml" --avoid-build-deps
 done

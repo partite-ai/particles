@@ -9,7 +9,7 @@ import (
 	"fmt"
 	"hash"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/signing"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/signing"
 )
 
 // Algorithms supported by the signing adapter. The set matches the
@@ -40,11 +40,7 @@ type signingAdapter struct {
 	store Store
 }
 
-var _ gen.Signing = (*signingAdapter)(nil)
-
-func newSigningAdapter(store Store) *signingAdapter {
-	return &signingAdapter{store: store}
-}
+var _ gen.Impl = (*signingAdapter)(nil)
 
 // Sign computes a MAC over data using the named credential's key.
 //
@@ -55,27 +51,27 @@ func newSigningAdapter(store Store) *signingAdapter {
 //	algorithm unrecognized            → invalid-input(message)
 //	key slot empty                    → not-configured
 //	(other Store errors)              → invalid-input(err.Error())
-func (a *signingAdapter) Sign(ctx context.Context, name string, data []uint8) (gen.ResultListU8SigningError, error) {
+func (a *signingAdapter) Sign(ctx context.Context, name string, data []uint8) ([]uint8, error) {
 	mac, errResult, ok := a.macFor(ctx, name)
 	if !ok {
-		return gen.ResultListU8SigningErrorErr{Value: errResult}, nil
+		return nil, errResult
 	}
 	mac.Write(data)
-	return gen.ResultListU8SigningErrorOk{Value: mac.Sum(nil)}, nil
+	return mac.Sum(nil), nil
 }
 
 // Verify recomputes the MAC over data and constant-time compares it
 // against signature. Returns ok(true) on match, ok(false) on
 // mismatch (including length mismatch — hmac.Equal handles that
 // safely). Error variants mirror Sign.
-func (a *signingAdapter) Verify(ctx context.Context, name string, data []uint8, signature []uint8) (gen.ResultBoolSigningError, error) {
+func (a *signingAdapter) Verify(ctx context.Context, name string, data []uint8, signature []uint8) (bool, error) {
 	mac, errResult, ok := a.macFor(ctx, name)
 	if !ok {
-		return gen.ResultBoolSigningErrorErr{Value: errResult}, nil
+		return false, errResult
 	}
 	mac.Write(data)
 	expected := mac.Sum(nil)
-	return gen.ResultBoolSigningErrorOk{Value: hmac.Equal(expected, signature)}, nil
+	return hmac.Equal(expected, signature), nil
 }
 
 // macFor resolves `name` (in the adapter's pre-bound particle

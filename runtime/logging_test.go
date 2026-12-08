@@ -11,8 +11,6 @@ import (
 	"sync"
 	"testing"
 
-	"github.com/partite-ai/wacogo"
-
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/kv"
@@ -321,31 +319,14 @@ func newRuntimeWithHTTPClient(t *testing.T, ctx context.Context, c runtime.HTTPD
 
 func newTestRuntime(t *testing.T, ctx context.Context, opts ...runtime.ParticleOption) (*testRuntime, func()) {
 	t.Helper()
-	e := wacogo.NewEngine(ctx)
-	credMgr, err := credentials.NewManager(ctx, credentials.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("credentials.NewManager: %v", err)
-	}
-	kvMgr, err := kv.NewManager(ctx, kv.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("kv.NewManager: %v", err)
-	}
-	rt, err := runtime.New(ctx, runtime.Config{Engine: e, Credentials: credMgr, KV: kvMgr})
-	if err != nil {
-		t.Fatalf("runtime.New: %v", err)
-	}
+	rt := newTestRuntimeCore(t)
 	harness := &testRuntime{
 		rt:        rt,
 		credStore: credmem.New().Scoped("test"),
 		kvStore:   kvmem.New().Scoped("test"),
 		opts:      opts,
 	}
-	return harness, func() {
-		_ = rt.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = e.Close(ctx)
-	}
+	return harness, func() { _ = rt.Close() }
 }
 
 // upstreamHost strips the scheme + port from an httptest URL so

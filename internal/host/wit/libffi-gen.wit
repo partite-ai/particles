@@ -1,9 +1,0 @@
-package particle:host@0.1.0;
-
-/// `libffi-gen` is the synthetic world wacogo-witgen generates the
-/// libffi capability bindings from. It imports just the libffi
-/// interface so the produced binding tree is scoped and doesn't
-/// drag in unrelated host types.
-world libffi-gen {
-  import libffi;
-}

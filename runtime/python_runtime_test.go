@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/runtime"
 )
 
@@ -40,7 +41,7 @@ func pythonParticleFS(manifest, bundle string) fs.FS {
 func buildPythonParticle(t *testing.T, source string) *build.Result {
 	t.Helper()
 	src := fstest.MapFS{"Particlefile.py": &fstest.MapFile{Data: []byte(source)}}
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -239,5 +240,73 @@ particle = Particle(
 	}
 	if !strings.Contains(string(got), `"version"`) {
 		t.Errorf("expected version in result: %s", got)
+	}
+}
+
+// TestPythonRuntime_NativeDeps_EndToEnd builds a particle whose deps are
+// native wheels from the particle wheels index — regex, and PyYAML's C
+// loader — and calls into them: the build prepares their libraries, and
+// the runtime links them with the Python engine, so importing one
+// dlopens it.
+//
+// Skipped under -short because it hits PyPI and the wheels index.
+func TestPythonRuntime_NativeDeps_EndToEnd(t *testing.T) {
+	if testing.Short() {
+		t.Skip("skipped under -short (live PyPI access)")
+	}
+
+	source := `# /// script
+# requires-python = ">=3.12"
+# dependencies = ["regex", "pyyaml"]
+# ///
+
+import regex
+import yaml
+from particle.manifest import Particle, Tool
+
+def _native(args):
+    return {
+        "words": regex.findall(r"\p{L}+", args["text"]),
+        "regex": regex._regex.__file__,
+        "yaml": yaml.load("a: [1, 2]", Loader=yaml.CSafeLoader),
+    }
+
+particle = Particle(
+    name="py-native-deps",
+    description="uses native wheels",
+    version="0.1.0",
+    tools={
+        "native": Tool(
+            description="calls into native extension modules",
+            input_schema={"type": "object"},
+            handler=_native,
+        ),
+    },
+)
+`
+
+	res := buildPythonParticle(t, source)
+	if _, err := fs.Stat(res.Particle, "_deps/libraries.json"); err != nil {
+		t.Fatalf("the build listed no native libraries: %v", err)
+	}
+
+	ctx := context.Background()
+	rt, credStore, kvStore, cleanup := newRuntime(t, ctx)
+	defer cleanup()
+
+	p, err := rt.NewParticle(ctx, res.Particle, credStore, kvStore, nil)
+	if err != nil {
+		t.Fatalf("NewParticle: %v", err)
+	}
+	defer p.Close(ctx)
+
+	got, err := p.CallTool(ctx, "native", []byte(`{"text": "héllo wörld 123"}`))
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	for _, want := range []string{`"words": ["h\u00e9llo", "w\u00f6rld"]`, `_regex.cpython-314-wasm32-wasi.so`, `"yaml": {"a": [1, 2]}`} {
+		if !strings.Contains(string(got), want) {
+			t.Errorf("result lacks %s: %s", want, got)
+		}
 	}
 }

@@ -9,9 +9,11 @@ import (
 	"testing"
 	"testing/fstest"
 
+	"github.com/mpoindexter/gotime"
+	"github.com/mpoindexter/gotime/component"
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/runtime"
-	"github.com/partite-ai/wacogo"
 )
 
 // buildWasmExample builds the wasm-example fixture into an artifact, and
@@ -28,7 +30,7 @@ func buildWasmExample(t *testing.T) (*build.Result, []byte) {
 	if err != nil {
 		t.Skipf("wasm-example fixture missing (%v) — build it under components/wasm-example first", err)
 	}
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:    fstest.MapFS{"component.wasm": &fstest.MapFile{Data: wasmBytes}},
 		Component: "component.wasm",
 	})
@@ -58,7 +60,13 @@ func TestAWasmParticleReleasesItsComponentWhenClosed(t *testing.T) {
 	if err := first.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	if _, err := comp.Instantiate(ctx); !errors.Is(err, wacogo.ErrComponentClosed) {
+	e, err := gotime.NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	l := component.NewLinker(e)
+	defer l.Close()
+	if _, err := l.InstantiatePre(comp); !errors.Is(err, gotime.ErrClosed) {
 		t.Errorf("after Close, instantiating the component gives %v, want it closed", err)
 	}
 
@@ -74,12 +82,12 @@ func TestAWasmParticleReleasesItsComponentWhenClosed(t *testing.T) {
 
 // Full source-to-tool-call exercise on a native-WASM particle:
 //
-//   1. Read the wasm-example fixture from cargo's release dir.
-//   2. Pipe it through build.Build with --component → artifact FS.
-//   3. Instantiate via runtime.NewParticle (which dispatches to the
-//      RuntimeWasm path: load particle.wasm from the artifact, wire
-//      the same particle:host/* bindings the JS/Python runtimes get).
-//   4. Call list-tools, then a real call-tool.
+//  1. Read the wasm-example fixture from cargo's release dir.
+//  2. Pipe it through build.Build with --component → artifact FS.
+//  3. Instantiate via runtime.NewParticle (which dispatches to the
+//     RuntimeWasm path: load particle.wasm from the artifact, wire
+//     the same particle:host/* bindings the JS/Python runtimes get).
+//  4. Call list-tools, then a real call-tool.
 //
 // Skipped when the fixture isn't built.
 func TestWasmParticle_EndToEnd(t *testing.T) {

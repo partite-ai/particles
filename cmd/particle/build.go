@@ -71,20 +71,17 @@ func runBuild(cmd *cobra.Command, pack bool, dbPath, component string, verbose b
 		return fmt.Errorf("getwd: %w", err)
 	}
 
-	cache, cacheErr := loadWasmCompilationCache(cmd.Context())
+	cacheDir, cacheErr := wasmCacheDir()
 	if cacheErr != nil {
 		// Non-fatal: builds still work without a cache.
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", cacheErr)
 	}
-	if cache != nil {
-		defer cache.Close(cmd.Context())
-	}
 
 	res, err := build.Build(cmd.Context(), build.Options{
-		Source:           os.DirFS(cwd),
-		Component:        component,
-		Reporter:         newBuildReporter(cmd.ErrOrStderr(), verbose),
-		CompilationCache: cache,
+		Source:    os.DirFS(cwd),
+		Component: component,
+		Reporter:  newBuildReporter(cmd.ErrOrStderr(), verbose),
+		CacheDir:  cacheDir,
 	})
 	if err != nil {
 		printLogs(cmd.ErrOrStderr(), errLogs(err))

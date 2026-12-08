@@ -3,14 +3,14 @@ name = "python-runtime"
 version = "0.1.0"
 edition = "2021"
 publish = false
-description = "Particle Python runtime — Rust shim that dynamically links libpython3.14.so via the canonical particle:host/dyld interface, dispatches WIT exports (tools/health/manifest) into bootstrap.py through the CPython C API."
+description = "Particle Python runtime — the engine's main module: owns the WIT exports (tools/health/manifest) and dispatches them into bootstrap.py through the CPython C API."
 
 [lib]
 # `staticlib` makes cargo emit a single `.a` of Rust object code (incl.
 # libstd's bundled wasi-libc) with no wasm-component-ld invocation; the
-# Makefile then hand-links it into a PIC side module via wasi-sdk clang
-# and feeds the result into `wasm-tools component link` alongside
-# libpython3.14.so / libc.so / libdl.so / wasi-emulated-* / init_dyld.so.
+# Makefile then hand-links it into a PIC side module via wasi-sdk clang:
+# the engine's main.wasm, which particle-link links with libpython3.14.so,
+# libc.so, libffi.so, wasi-emulated-* and wit-component's libdl.so.
 crate-type = ["staticlib"]
 
 [dependencies]

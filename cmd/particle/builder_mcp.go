@@ -18,7 +18,6 @@ import (
 	"github.com/google/jsonschema-go/jsonschema"
 	"github.com/modelcontextprotocol/go-sdk/mcp"
 	"github.com/spf13/cobra"
-	"github.com/tetratelabs/wazero"
 
 	"github.com/partite-ai/particles/credentials"
 	credsqlite "github.com/partite-ai/particles/credentials/sqlite"
@@ -89,12 +88,9 @@ func runBuilderMCP(cmd *cobra.Command, dbPath string) error {
 	}
 	defer db.Close()
 
-	cache, cacheErr := loadWasmCompilationCache(ctx)
+	cacheDir, cacheErr := wasmCacheDir()
 	if cacheErr != nil {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", cacheErr)
-	}
-	if cache != nil {
-		defer cache.Close(ctx)
 	}
 
 	server := mcp.NewServer(&mcp.Implementation{
@@ -107,7 +103,7 @@ func runBuilderMCP(cmd *cobra.Command, dbPath string) error {
 		Description: builderMCPBuildToolDescription,
 		InputSchema: json.RawMessage(builderMCPBuildInputSchema),
 	}, func(ctx context.Context, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
-		return handleBuilderMCPBuildTool(ctx, db, cache, cmd.ErrOrStderr(), req)
+		return handleBuilderMCPBuildTool(ctx, db, cacheDir, cmd.ErrOrStderr(), req)
 	})
 
 	server.AddTool(&mcp.Tool{
@@ -222,7 +218,7 @@ type builderMCPArgs struct {
 // provided arguments are surfaced as IsError tool results so the LLM
 // can self-correct; only protocol-level failures bubble up as Go
 // errors.
-func handleBuilderMCPBuildTool(ctx context.Context, db *sql.DB, cache wazero.CompilationCache, stderr interface{ Write(p []byte) (int, error) }, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
+func handleBuilderMCPBuildTool(ctx context.Context, db *sql.DB, cacheDir string, stderr interface{ Write(p []byte) (int, error) }, req *mcp.CallToolRequest) (*mcp.CallToolResult, error) {
 	var args builderMCPArgs
 	if raw := []byte(req.Params.Arguments); len(raw) > 0 {
 		if err := json.Unmarshal(raw, &args); err != nil {
@@ -248,8 +244,8 @@ func handleBuilderMCPBuildTool(ctx context.Context, db *sql.DB, cache wazero.Com
 	}
 
 	res, err := build.Build(ctx, build.Options{
-		Source:           sourceFS,
-		CompilationCache: cache,
+		Source:   sourceFS,
+		CacheDir: cacheDir,
 	})
 	if err != nil {
 		return mcpToolError(formatBuildError(err)), nil
@@ -518,9 +514,9 @@ func parseBuilderMCPCredentials(raw map[string]json.RawMessage) ([]builderMCPCre
 		decl := builderMCPCredDecl{Name: name, Required: shell.Required}
 		for mname, rmethod := range shell.Methods {
 			var m struct {
-				Type        string                 `json:"type"`
-				Description string                 `json:"description"`
-				Algorithm   string                 `json:"algorithm"`
+				Type        string                   `json:"type"`
+				Description string                   `json:"description"`
+				Algorithm   string                   `json:"algorithm"`
 				Location    *builderMCPApplyLocation `json:"location"`
 			}
 			if err := json.Unmarshal(rmethod, &m); err != nil {

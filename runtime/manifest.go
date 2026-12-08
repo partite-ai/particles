@@ -37,8 +37,8 @@ type Manifest struct {
 // picks which embedded wasm to instantiate based on the same value
 // at run time.
 //
-// `js` and `python` reference shared, preloaded runtime images
-// (particle-js-runtime.wasm / particle-python-runtime.wasm). `wasm`
+// `js` and `python` reference shared runtime images
+// (particle-js-runtime.wasm / the Python engine's modules). `wasm`
 // has no shared image — the particle's own component IS the runtime,
 // loaded from particle.wasm in the artifact at instantiation time.
 type RuntimeKind string

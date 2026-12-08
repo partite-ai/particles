@@ -1,12 +1,9 @@
 package main
 
 import (
-	"context"
 	"fmt"
 	"os"
 	"path/filepath"
-
-	"github.com/tetratelabs/wazero"
 )
 
 // defaultWasmCacheDir returns the OS-standard user cache dir with a
@@ -30,26 +27,22 @@ func defaultWasmCacheDir() (string, error) {
 	return filepath.Join(dir, "particle", "wasm"), nil
 }
 
-// loadWasmCompilationCache constructs a wazero compilation cache
-// rooted at [defaultWasmCacheDir]. wazero hashes each compiled module
-// by source-bytes + config; the same .wasm being instantiated twice
-// across two CLI invocations finds the prior compile and skips
-// translation.
+// wasmCacheDir returns the directory compiled wasm is kept in —
+// [defaultWasmCacheDir], shared by every command, so a runtime
+// compiled during `particle build` is reused at run time. A
+// process that finds a component's compiled code there loads it in
+// milliseconds instead of compiling it for seconds.
 //
-// All failure modes downgrade to "no cache" via a returned nil — a
+// All failure modes downgrade to "no cache" via a returned "" — a
 // build or run shouldn't fail because a cache dir couldn't be
 // created. Caller may log the returned error as a warning.
-func loadWasmCompilationCache(_ context.Context) (wazero.CompilationCache, error) {
+func wasmCacheDir() (string, error) {
 	path, err := defaultWasmCacheDir()
 	if err != nil {
-		return nil, err
+		return "", err
 	}
 	if err := os.MkdirAll(path, 0o755); err != nil {
-		return nil, fmt.Errorf("create wasm cache dir %s: %w", path, err)
+		return "", fmt.Errorf("create wasm cache dir %s: %w", path, err)
 	}
-	cache, err := wazero.NewCompilationCacheWithDir(path)
-	if err != nil {
-		return nil, fmt.Errorf("open wasm cache at %s: %w", path, err)
-	}
-	return cache, nil
+	return path, nil
 }

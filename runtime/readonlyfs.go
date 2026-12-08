@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/mpoindexter/gotime/wasi"
 )
 
 // readOnlyFS wraps an fs.FS and presents it to wasi:filesystem as a
@@ -15,7 +15,7 @@ import (
 // wrapper still guarantees no write reaches it.
 //
 // The guarantee is structural. The wrappers do NOT implement
-// preopens.Unwrapper — so wacogo's as[T] can't reach the writable inner
+// an Unwrap method — so wasi.As[T] can't reach the writable inner
 // through them — and expose read capabilities selectively via As:
 //   - roFile answers only io.ReaderAt / io.Seeker (plus Read via
 //     fs.File); it refuses io.Writer / io.WriterAt / Truncater, so the
@@ -91,7 +91,7 @@ func (d *roDir) OpenAt(name string, flag int, _ fs.FileMode) (fs.File, error) {
 	if flag != os.O_RDONLY {
 		return nil, fs.ErrPermission
 	}
-	oa, ok := d.inner.(preopens.OpenAter)
+	oa, ok := d.inner.(wasi.OpenAter)
 	if !ok {
 		return nil, fs.ErrInvalid
 	}
@@ -109,13 +109,13 @@ func (d *roDir) As(target any) bool {
 			*p = v
 			return true
 		}
-	case *preopens.StatAter:
-		if v, ok := d.inner.(preopens.StatAter); ok {
+	case *wasi.StatAter:
+		if v, ok := d.inner.(wasi.StatAter); ok {
 			*p = v
 			return true
 		}
-	case *preopens.ReadlinkAter:
-		if v, ok := d.inner.(preopens.ReadlinkAter); ok {
+	case *wasi.ReadlinkAter:
+		if v, ok := d.inner.(wasi.ReadlinkAter); ok {
 			*p = v
 			return true
 		}
@@ -124,10 +124,10 @@ func (d *roDir) As(target any) bool {
 }
 
 var (
-	_ fs.FS             = readOnlyFS{}
-	_ fs.File           = roFile{}
-	_ fs.File           = (*roDir)(nil)
-	_ preopens.Aser     = roFile{}
-	_ preopens.Aser     = (*roDir)(nil)
-	_ preopens.OpenAter = (*roDir)(nil)
+	_ fs.FS                     = readOnlyFS{}
+	_ fs.File                   = roFile{}
+	_ fs.File                   = (*roDir)(nil)
+	_ interface{ As(any) bool } = roFile{}
+	_ interface{ As(any) bool } = (*roDir)(nil)
+	_ wasi.OpenAter             = (*roDir)(nil)
 )

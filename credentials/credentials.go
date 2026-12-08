@@ -29,11 +29,10 @@
 // store-generated [Descriptor.ID] and a user-facing
 // [Descriptor.Name] unique within the particle's namespace.
 //
-// To wire a Store into a particle runtime, build a host component
-// instance with [NewHostInstance] and pass `inst.Core()` to
-// `wacogo.WithInstanceImport(...)` when assembling the runtime.
-// The instance is scoped to one particle so credentials never leak
-// across particles.
+// To wire a Store into a particle runtime, make the particle's
+// [Host] with [Manager.NewHost] and serve it through [Define]. The
+// Host is scoped to one particle so credentials never leak across
+// particles.
 //
 // Concrete Store implementations live in subpackages —
 // credentials/memory for an in-process map-backed Store. There are

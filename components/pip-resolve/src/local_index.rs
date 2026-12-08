@@ -24,7 +24,7 @@ use crate::pypi::{normalize_for_url, PyPiDigests, PyPiFile};
 use crate::Error;
 
 /// Guest path the host preopens `PARTICLES_PY_WHEEL_DIR` at. Mirrored
-/// on the Go side in internal/build/wacogo/pip_resolver.go.
+/// on the Go side in internal/build/components/pip_resolver.go.
 pub const WHEELS_DIR: &str = "/wheels";
 
 /// Scanned view of the local wheel directory. Empty when `/wheels`

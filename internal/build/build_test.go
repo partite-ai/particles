@@ -9,9 +9,10 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 )
 
-// All build tests run against the real wacogo backend (the wasm
+// All build tests run against the real gotime backend (the wasm
 // artifacts are go:embed'd; `make embed` populates the dir). Tests
 // that don't need npm fetch-resolution run offline; the resolver path
 // is exercised through the dedicated resolver test below and is
@@ -37,7 +38,7 @@ func TestBuild_HappyPath(t *testing.T) {
 		},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -100,7 +101,7 @@ func TestBuild_FilesystemCapability(t *testing.T) {
 		},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -147,7 +148,7 @@ export default {
 `),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err == nil {
 		t.Fatal("expected error for kv import without manifest declaration")
 	}
@@ -187,7 +188,7 @@ export default {
 `),
 		},
 	}
-	res, err := build.Build(context.Background(), build.Options{Source: src, NoTypeCheck: true})
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
 	if err != nil {
 		t.Fatalf("Build: %v", err)
 	}
@@ -205,7 +206,7 @@ export default { name: "x", description: "x", version: "0.1.0", capabilities: {}
 `),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -228,7 +229,7 @@ func TestBuild_MissingEntryPoint(t *testing.T) {
 	src := fstest.MapFS{
 		"otherfile.ts": &fstest.MapFile{Data: []byte(`export const x = 1;`)},
 	}
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -244,7 +245,7 @@ func TestBuild_RejectsMalformedManifest(t *testing.T) {
 			Data: []byte(`export default { name: "x", description: "x", version: "0.1.0" };`),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -273,7 +274,7 @@ func TestBuild_RejectsNonSemverVersion(t *testing.T) {
 			Data: []byte(`export default { name: "x", description: "x", version: "latest", capabilities: {}, tools: {} };`),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -310,7 +311,7 @@ func TestBuild_RejectsUnknownCredentialMethodType(t *testing.T) {
 			};`),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -341,7 +342,7 @@ func TestBuild_JS_EmitsJSRuntime(t *testing.T) {
 			};`),
 		},
 	}
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})

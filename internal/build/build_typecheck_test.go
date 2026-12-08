@@ -8,6 +8,7 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 )
 
 func TestBuild_TypeCheckPassesOnCleanProgram(t *testing.T) {
@@ -33,7 +34,7 @@ func TestBuild_TypeCheckPassesOnCleanProgram(t *testing.T) {
 		},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source: src,
 	})
 	if err != nil {
@@ -61,7 +62,7 @@ export default {
 		},
 	}
 
-	_, err := build.Build(context.Background(), build.Options{
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source: src,
 	})
 	if err == nil {

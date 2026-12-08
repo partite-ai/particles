@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/mpoindexter/gotime/wasi"
 )
 
 // builtinGuestPaths returns the absolute guest paths the runtime serves
@@ -44,10 +44,10 @@ func pathsOverlap(a, b string) bool {
 //     regardless of what the host handed in); a read-write mount and
 //     every temp mount are exposed writable.
 //
-// File handles the guest leaves open are reclaimed by wacogo at instance
-// teardown — ComponentInstance.Close drops every outstanding descriptor,
-// closing the underlying fs.File — so no per-mount cleanup is needed here.
-func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]*preopens.PreopenEntry, error) {
+// File handles the guest leaves open are reclaimed by gotime at instance
+// teardown — closing the particle's store drops every outstanding
+// descriptor, closing the underlying fs.File — so no per-mount cleanup is needed here.
+func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]wasi.Preopen, error) {
 	fsCap := m.Capabilities.Filesystem
 
 	for name := range mounts {
@@ -58,7 +58,7 @@ func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]*preopens.Preope
 		}
 	}
 
-	var entries []*preopens.PreopenEntry
+	var entries []wasi.Preopen
 
 	for name, decl := range fsCap.Mounts {
 		sub, ok := mounts[name]
@@ -75,7 +75,7 @@ func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]*preopens.Preope
 		if decl.Access == MountReadOnly {
 			inner = readOnlyFS{fsys: sub}
 		}
-		entries = append(entries, &preopens.PreopenEntry{Path: decl.Path, Root: ".", FS: inner})
+		entries = append(entries, wasi.Preopen{Path: decl.Path, FS: inner})
 	}
 
 	for name, decl := range fsCap.Temp {
@@ -86,7 +86,7 @@ func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]*preopens.Preope
 		if sub == nil {
 			return nil, fmt.Errorf("temp mount %q: provided fs.FS is nil", name)
 		}
-		entries = append(entries, &preopens.PreopenEntry{Path: decl.Path, Root: ".", FS: sub})
+		entries = append(entries, wasi.Preopen{Path: decl.Path, FS: sub})
 	}
 
 	return entries, nil

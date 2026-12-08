@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	httptypes "github.com/partite-ai/wacogo/wasi/http/types"
+	httptypes "github.com/mpoindexter/gotime/wasi/bindings/wasi/http/types"
 
 	"github.com/partite-ai/particles/credentials"
 	"github.com/partite-ai/particles/credentials/memory"
@@ -94,9 +94,11 @@ func TestHTTPPolicy_RedirectDenialSurfacesAsCodedDenial(t *testing.T) {
 	}
 	// Coded form must also be reachable — that's what wasi:http
 	// reads to surface destination-ip-prohibited to the guest.
-	var coded *httptypes.CodedError
-	if !errors.As(err, &coded) {
-		t.Errorf("err = %v, want *httptypes.CodedError in chain", err)
+	var code httptypes.ErrorCode
+	if !errors.As(err, &code) {
+		t.Errorf("err = %v, want an httptypes.ErrorCode in chain", err)
+	} else if _, ok := code.(httptypes.ErrorCodeDestinationIPProhibited); !ok {
+		t.Errorf("code = %T, want ErrorCodeDestinationIPProhibited", code)
 	}
 }
 

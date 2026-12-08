@@ -4,13 +4,14 @@
 #   make deno-npm          dist/deno-npm.wasm
 #   make pip-resolve       dist/pip-resolve.wasm
 #   make js-runtime        dist/particle-js-runtime.wasm
-#   make python-runtime    dist/particle-python-runtime.wasm
+#   make python-runtime    dist/python-engine/ (the Python engine's modules)
+#   make particle-link     dist/particle-link.wasm
 #   make typecheck         dist/particle-typecheck.wasm
 #   make wasm-example      native-WASM particle test fixture
 #   make python-lib        CPython 3.14 as wasm32-wasip2 libpython3.14.{a,so}
 #   make python-stdlib-zip      runtime/embed/python3.14-stdlib.zip
 #   make python-bootstrap-zip   runtime/embed/python-runtime-bootstrap.zip
-#   make embed             build-pipeline wasms → internal/build/wacogo/embed/
+#   make embed             build-pipeline wasms → internal/build/components/embed/
 #   make runtime-embed     runtime wasms + zips → runtime/embed/
 #   make win-trampoline    windows launcher stubs → cmd/particle/winstub/{amd64,arm64}/
 #   make test              go test ./...
@@ -25,7 +26,7 @@
 # -----------------------------------------------------------------------------
 
 DIST_DIR          := dist
-BUILD_EMBED_DIR   := internal/build/wacogo/embed
+BUILD_EMBED_DIR   := internal/build/components/embed
 RUNTIME_EMBED_DIR := runtime/embed
 
 WASI_SDK_PATH      ?= /opt/wasi-sdk
@@ -50,18 +51,18 @@ NPM_INSTALL := npm install --no-bin-links --no-audit --no-fund
 
 .PHONY: all clean test go-test embed runtime-embed win-trampoline \
         deno-npm pip-resolve js-runtime typecheck wasm-example \
-        python-lib python-runtime python-stdlib-zip python-bootstrap-zip
+        python-lib python-runtime particle-link particle-link-wit python-stdlib-zip python-bootstrap-zip
 
-all: deno-npm pip-resolve js-runtime python-runtime typecheck
+all: deno-npm pip-resolve js-runtime python-runtime particle-link typecheck
 
 # -----------------------------------------------------------------------------
 # embed targets — populate go:embed pickup dirs for the build pipeline
-# (internal/build/wacogo/) and the runtime (runtime/). Compression is
+# (internal/build/components/) and the runtime (runtime/). Compression is
 # klauspost zstd at max level via tools/embedcompress; shrinks the
 # embedded footprint by ~60% and decompresses once per Runtime.New.
 # -----------------------------------------------------------------------------
 
-# `go generate ./internal/build/wacogo/` runs this.
+# `go generate ./internal/build/components/` runs this.
 embed: deno-npm pip-resolve typecheck
 	@mkdir -p $(BUILD_EMBED_DIR)
 	@echo 'compress (zstd max via tools/embedcompress) → $(BUILD_EMBED_DIR)/'
@@ -71,12 +72,18 @@ embed: deno-npm pip-resolve typecheck
 	@printf '✓  embedded:\n'; ls -lh $(BUILD_EMBED_DIR)/*.wasm.zst | awk '{print "    "$$5"  "$$NF}'
 
 # `go generate ./runtime/` runs this.
-runtime-embed: js-runtime python-runtime python-stdlib-zip python-bootstrap-zip
+runtime-embed: js-runtime python-runtime particle-link python-stdlib-zip python-bootstrap-zip
 	@mkdir -p $(RUNTIME_EMBED_DIR)
 	@echo 'compress (zstd max via tools/embedcompress) → $(RUNTIME_EMBED_DIR)/'
-	go run ./tools/embedcompress $(DIST_DIR)/particle-js-runtime.wasm     $(RUNTIME_EMBED_DIR)/particle-js-runtime.wasm.zst
-	go run ./tools/embedcompress $(DIST_DIR)/particle-python-runtime.wasm $(RUNTIME_EMBED_DIR)/particle-python-runtime.wasm.zst
-	@printf '✓  embedded:\n'; ls -lh $(RUNTIME_EMBED_DIR)/*.wasm.zst $(RUNTIME_EMBED_DIR)/*.zip 2>/dev/null | awk '{print "    "$$5"  "$$NF}'
+	go run ./tools/embedcompress $(DIST_DIR)/particle-js-runtime.wasm $(RUNTIME_EMBED_DIR)/particle-js-runtime.wasm.zst
+	go run ./tools/embedcompress $(DIST_DIR)/particle-link.wasm       $(RUNTIME_EMBED_DIR)/particle-link.wasm.zst
+	rm -rf $(RUNTIME_EMBED_DIR)/python-engine
+	@mkdir -p $(RUNTIME_EMBED_DIR)/python-engine
+	cp $(PYTHON_ENGINE_DIR)/engine.json $(RUNTIME_EMBED_DIR)/python-engine/engine.json
+	@set -e; for f in $(PYTHON_ENGINE_DIR)/*.wasm $(PYTHON_ENGINE_DIR)/*.so; do \
+	  go run ./tools/embedcompress $$f $(RUNTIME_EMBED_DIR)/python-engine/$$(basename $$f).zst; \
+	done
+	@printf '✓  embedded:\n'; ls -lh $(RUNTIME_EMBED_DIR)/*.wasm.zst $(RUNTIME_EMBED_DIR)/*.zip $(RUNTIME_EMBED_DIR)/python-engine/* 2>/dev/null | awk '{print "    "$$5"  "$$NF}'
 
 # -----------------------------------------------------------------------------
 # win-trampoline — native Windows launcher stub (no_std Rust) embedded
@@ -469,53 +476,55 @@ $(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython3.14.a
 	  -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks -ldl
 
 # =============================================================================
-# python-runtime — PIC main.wasm + dyld-libdl libdl.so + libpython3.14.so
-# + libc.so + wasi-emulated-* + init_dyld sibling, composed via
-# `wasm-tools component link`, post-processed by inject-capture, then
-# DWARF-stripped. main.wasm is a wit-bindgen-driven Rust crate that
-# exports particle:runtime/{tools,health,manifest} and dispatches into a
-# Python bootstrap module via the CPython C API (through PyO3).
+# python-runtime — the Python engine, as modules: dist/python-engine/
+# =============================================================================
+# The engine is not one component. It is the modules a particle's native
+# libraries link with — main.wasm, libpython3.14.so, libc.so, libffi.so,
+# wasi-emulated-* — and engine.json, which lists them. particle-link
+# (components/particle-link) links them with a particle's libraries, and
+# wit-component's own libdl.so, into a component, at the particle's
+# first run: see
+# runtime/python_engine.go. main.wasm is a wit-bindgen-driven Rust crate
+# that exports particle:runtime/{tools,health,manifest} and dispatches
+# into a Python bootstrap module via the CPython C API (through PyO3).
+#
+# The engine has no C++ runtime: a C++ library links its own, statically,
+# as duckdb's does.
+#
+# Pass `KEEP_DEBUG=1` to keep the modules' DWARF (libpython alone has
+# ~21MB of it).
 # =============================================================================
 
-PYTHON_RUNTIME_CARGO_TARGET     := $(CARGO_TARGET_BASE)/python-runtime
-PYTHON_RUNTIME_STATICLIB        := $(PYTHON_RUNTIME_CARGO_TARGET)/wasm32-wasip2/release/libpython_runtime.a
-PYTHON_RUNTIME_MAIN_WASM        := $(PYTHON_RUNTIME_CARGO_TARGET)/main.wasm
-PYTHON_RUNTIME_STUBS_O          := $(PYTHON_RUNTIME_CARGO_TARGET)/stubs.o
-PYTHON_RUNTIME_GROW_TABLE_O     := $(PYTHON_RUNTIME_CARGO_TARGET)/grow_table.o
-PYTHON_RUNTIME_INIT_DYLD_WASM   := $(PYTHON_RUNTIME_CARGO_TARGET)/init_dyld.wasm
-PYTHON_RUNTIME_DYLD_LIBDL_SO    := $(PYTHON_RUNTIME_CARGO_TARGET)/libdl.so
-PYTHON_RUNTIME_LIBFFI_SO        := $(PYTHON_RUNTIME_CARGO_TARGET)/libffi.so
-PYTHON_RUNTIME_INJECT_CAPTURE   := $(PYTHON_RUNTIME_CARGO_TARGET)/inject-capture/release/inject-capture
-PYTHON_RUNTIME_PRE_COMPONENT    := $(PYTHON_RUNTIME_CARGO_TARGET)/python-runtime-pre.wasm
+PYTHON_RUNTIME_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime
+PYTHON_RUNTIME_STATICLIB    := $(PYTHON_RUNTIME_CARGO_TARGET)/wasm32-wasip2/release/libpython_runtime.a
+PYTHON_RUNTIME_MAIN_WASM    := $(PYTHON_RUNTIME_CARGO_TARGET)/main.wasm
+PYTHON_RUNTIME_STUBS_O      := $(PYTHON_RUNTIME_CARGO_TARGET)/stubs.o
+PYTHON_RUNTIME_LIBFFI_SO    := $(PYTHON_RUNTIME_CARGO_TARGET)/libffi.so
+PYTHON_ENGINE_DIR           := $(DIST_DIR)/python-engine
 
-# dyld-libdl is built with --features canonical-dyld so its dlopen
-# /dlsym/dlclose/dlerror route through particle:host/dyld@0.1.0 (the
-# canonical interface internal/runtime/dyld serves). Separate target
-# dir keeps it isolated from any other dyld-libdl build.
-PYTHON_RUNTIME_DYLD_LIBDL_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime-dyld-libdl
-PYTHON_RUNTIME_DYLD_LIBDL_STATICLIB    := $(PYTHON_RUNTIME_DYLD_LIBDL_CARGO_TARGET)/wasm32-wasip2/release/libdyld_libdl.a
-
-# libffi-wasi-bridge — side module supplying __wasi_libffi_* C entry
-# points + the wasm-asm dispatch helper. Composed in the
-# python-runtime alongside libdl.so / libc.so / libpython3.14.so so
-# its exports show up in the dyld env shim's regular library-source
-# list, NOT pulled in via the MAIN_KEPT_EXPORTS curation.
-PYTHON_RUNTIME_LIBFFI_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime-libffi-wasi-bridge
-PYTHON_RUNTIME_LIBFFI_STATICLIB    := $(PYTHON_RUNTIME_LIBFFI_CARGO_TARGET)/wasm32-wasip2/release/liblibffi_wasi_bridge.a
-PYTHON_RUNTIME_LIBFFI_DISPATCH_O   := $(PYTHON_RUNTIME_LIBFFI_CARGO_TARGET)/libffi_dispatch.o
+# The engine's libraries: dlopen name=file. main.wasm is the engine's
+# main module.
+PYTHON_ENGINE_LIBRARIES := \
+  libpython3.14.so=$(PYTHON_LIB_SO) \
+  libc.so=$(WASI_SYSROOT_SHARED)/libc.so \
+  libffi.so=$(PYTHON_RUNTIME_LIBFFI_SO) \
+  libwasi-emulated-signal.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-signal.so \
+  libwasi-emulated-getpid.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-getpid.so \
+  libwasi-emulated-process-clocks.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-process-clocks.so
 
 # PyO3 cross-compile config — see the file header for what each field
 # means and why we need it (no host Python to introspect against).
 PYO3_CONFIG_FILE_ABS := $(abspath components/python-runtime/pyo3-wasm-cpython314.txt)
 
 # From 1.97.0, libstd's wit-bindgen for wasm32-wasip2 includes
-# rt::async_support. --whole-archive + --export-dynamic in the main.wasm
-# link keep it live, and wacogo cannot parse its `waitable-*` imports.
+# rt::async_support, whose `waitable-*` imports --whole-archive and
+# --export-dynamic keep live in main.wasm. wacogo could not parse them;
+# wasmtime can, but the pin has not been lifted and retested.
 PYTHON_RUNTIME_RUST := 1.96.0
 
-python-runtime: $(DIST_DIR)/particle-python-runtime.wasm
+python-runtime: $(PYTHON_ENGINE_DIR)/engine.json
 
-# ---- Step 1: staticlib (Rust crate → libpython_runtime.a) ----
+# ---- main.wasm: the Rust crate as a staticlib ----
 # Stages wit/  (runtime.wit + python-runtime.wit + shared deps/) so
 # wit_bindgen::generate!() in lib.rs can read it. RUSTFLAGS=PIC: the
 # prebuilt wasm32-wasip2 rlibs are PIC-compatible.
@@ -524,6 +533,7 @@ $(PYTHON_RUNTIME_STATICLIB): $(PYTHON_LIB_SO) \
     components/python-runtime/Cargo.toml \
     components/python-runtime/src/lib.rs \
     components/python-runtime/src/host_module.rs \
+    components/python-runtime/src/async_http.rs \
     components/python-runtime/build.rs \
     components/python-runtime/pyo3-wasm-cpython314.txt \
     wit/runtime.wit wit/python-runtime.wit
@@ -539,130 +549,18 @@ $(PYTHON_RUNTIME_STATICLIB): $(PYTHON_LIB_SO) \
 	    --target wasm32-wasip2 --release -j 1
 	@printf '✓  staticlib: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
-# ---- Step 2: dyld-libdl staticlib ----
-# The dyld-libdl crate has a checked-in wit/world.wit but its wit/deps/
-# tree is copied from the shared root at build time (same shape as
-# every other crate here).
-
-$(PYTHON_RUNTIME_DYLD_LIBDL_STATICLIB): \
-    components/dyld-libdl/Cargo.toml \
-    components/dyld-libdl/src/lib.rs \
-    components/dyld-libdl/wit/world.wit \
-    wit/deps/particle-host/host.wit
-	@mkdir -p $(PYTHON_RUNTIME_DYLD_LIBDL_CARGO_TARGET) components/dyld-libdl/wit/deps
-	cp -R wit/deps/* components/dyld-libdl/wit/deps/ 2>/dev/null || true
-	RUSTFLAGS='-C relocation-model=pic' \
-	CARGO_TARGET_DIR=$(PYTHON_RUNTIME_DYLD_LIBDL_CARGO_TARGET) \
-	  cargo +$(PYTHON_RUNTIME_RUST) build \
-	    --manifest-path components/dyld-libdl/Cargo.toml \
-	    --features canonical-dyld \
-	    --target wasm32-wasip2 --release -j 1
-
-# ---- Step 3: link libdl.so ----
-# Exports dlopen/dlsym/dlclose/dlerror + __grow_table + cabi_realloc;
-# pulls libc via -nostdlib + -lc; -Wl,--shared for side-module layout.
-
-$(PYTHON_RUNTIME_DYLD_LIBDL_SO): $(PYTHON_RUNTIME_DYLD_LIBDL_STATICLIB) $(PYTHON_RUNTIME_GROW_TABLE_O)
-	$(WASI_SDK_PATH)/bin/clang \
-	  --target=wasm32-wasip2 -fPIC \
-	  -nostdlib -nodefaultlibs \
-	  -Wl,--shared \
-	  -Wl,--no-entry \
-	  -Wl,--no-export-dynamic \
-	  -Wl,--export=dlopen \
-	  -Wl,--export=dlsym \
-	  -Wl,--export=dlclose \
-	  -Wl,--export=dlerror \
-	  -Wl,--export=__grow_table \
-	  -Wl,--export=cabi_realloc \
-	  -Wl,--unresolved-symbols=import-dynamic \
-	  -Wl,--allow-undefined \
-	  -Wl,--gc-sections \
-	  $(PYTHON_RUNTIME_DYLD_LIBDL_STATICLIB) \
-	  $(PYTHON_RUNTIME_GROW_TABLE_O) \
-	  -L$(WASI_SYSROOT_SHARED) -lc \
-	  -o $@
-	@printf '✓  libdl.so: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
-
-# ---- Step 3b: libffi-wasi-bridge staticlib + libffi.so ----
-# Side module supplying __wasi_libffi_* C entry points. Composed
-# alongside libdl.so so its symbols flow through the normal env-shim
-# library-source path — not the curated MAIN_KEPT_EXPORTS list.
-
-$(PYTHON_RUNTIME_LIBFFI_STATICLIB): \
-    components/libffi-wasi-bridge/Cargo.toml \
-    components/libffi-wasi-bridge/src/lib.rs \
-    components/libffi-wasi-bridge/wit/world.wit \
-    wit/deps/particle-host/host.wit
-	@mkdir -p $(PYTHON_RUNTIME_LIBFFI_CARGO_TARGET) components/libffi-wasi-bridge/wit/deps
-	cp -R wit/deps/* components/libffi-wasi-bridge/wit/deps/ 2>/dev/null || true
-	RUSTFLAGS='-C relocation-model=pic' \
-	CARGO_TARGET_DIR=$(PYTHON_RUNTIME_LIBFFI_CARGO_TARGET) \
-	  cargo +$(PYTHON_RUNTIME_RUST) build \
-	    --manifest-path components/libffi-wasi-bridge/Cargo.toml \
-	    --target wasm32-wasip2 --release -j 1
-
-# libffi_dispatch.s — wasm-asm `call_indirect` helper. Hand-written
-# for the same reason as grow_table.s (clang's C type system can't
-# express variable-table-index + fixed-signature call_indirect).
-$(PYTHON_RUNTIME_LIBFFI_DISPATCH_O): components/libffi-wasi-bridge/src/libffi_dispatch.s
-	@mkdir -p $(@D)
-	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -c $< -o $@
-
-$(PYTHON_RUNTIME_LIBFFI_SO): $(PYTHON_RUNTIME_LIBFFI_STATICLIB) $(PYTHON_RUNTIME_LIBFFI_DISPATCH_O)
-	$(WASI_SDK_PATH)/bin/clang \
-	  --target=wasm32-wasip2 -fPIC \
-	  -nostdlib -nodefaultlibs \
-	  -Wl,--shared \
-	  -Wl,--no-entry \
-	  -Wl,--no-export-dynamic \
-	  -Wl,--export=__wasi_libffi_call \
-	  -Wl,--export=__wasi_libffi_closure_alloc \
-	  -Wl,--export=__wasi_libffi_closure_free \
-	  -Wl,--export=__wasi_libffi_prep_closure_loc \
-	  -Wl,--export=__wasi_libffi_dispatch \
-	  -Wl,--export=cabi_realloc \
-	  -Wl,--unresolved-symbols=import-dynamic \
-	  -Wl,--allow-undefined \
-	  -Wl,--gc-sections \
-	  $(PYTHON_RUNTIME_LIBFFI_STATICLIB) \
-	  $(PYTHON_RUNTIME_LIBFFI_DISPATCH_O) \
-	  -L$(WASI_SYSROOT_SHARED) -lc \
-	  -o $@
-	@printf '✓  libffi.so: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
-
-# ---- Step 4: non-Rust objects ----
-# grow_table.s wraps table.grow on __indirect_function_table (wasm-asm;
-# clang's C type system can't name funcref tables). stubs.c plugs the
-# cabi_realloc_wit_bindgen_0_57_1 + _CLOCK_*_CPUTIME_ID gaps that
-# wit-bindgen 0.57.1 + libstd's wasi-pal leave open on wasip2.
-
-$(PYTHON_RUNTIME_GROW_TABLE_O): components/python-runtime/src/grow_table.s
-	@mkdir -p $(@D)
-	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -c $< -o $@
-
+# stubs.c plugs the cabi_realloc_wit_bindgen_0_57_1 + _CLOCK_*_CPUTIME_ID
+# gaps that wit-bindgen 0.57.1 + libstd's wasi-pal leave open on wasip2.
 $(PYTHON_RUNTIME_STUBS_O): components/python-runtime/src/stubs.c
 	@mkdir -p $(@D)
 	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -O2 -c $< -o $@
 
-# ---- Step 5: init_dyld sibling ----
-# wasm-tools parse turns the .wat into the binary core module that
-# `wasm-tools component link --dl-openable` expects. The .wat imports
-# particle:host/dyld@0.1.0/initialize and re-exports it as __init_dyld
-# (see the .wat file's header).
-
-$(PYTHON_RUNTIME_INIT_DYLD_WASM): components/python-runtime/src/init_dyld.wat
-	@mkdir -p $(@D)
-	wasm-tools parse $< -o $@
-
-# ---- Step 6: link main.wasm ----
 # Rust staticlib (with libstd's bundled wasi-libc) + the stubs object,
 # dynamic deps on libpython3.14.so and libc.so via -lpython3.14 / -lc
-# (composition adds the dylink.0 NEEDED entries from the .so files we
-# resolve). --whole-archive on the staticlib so wasm-ld doesn't strip
-# our WIT export shims as "unused" — they're called through the
-# canonical ABI machinery, not from any Rust function in the .a.
-
+# (dylink.0 NEEDED entries). --whole-archive on the staticlib so wasm-ld
+# doesn't strip our WIT export shims as "unused" — they're called
+# through the canonical ABI machinery, not from any Rust function in
+# the .a.
 $(PYTHON_RUNTIME_MAIN_WASM): $(PYTHON_RUNTIME_STATICLIB) $(PYTHON_RUNTIME_STUBS_O) $(PYTHON_LIB_SO)
 	$(WASI_SDK_PATH)/bin/clang \
 	  --target=wasm32-wasip2 -fPIC \
@@ -670,7 +568,6 @@ $(PYTHON_RUNTIME_MAIN_WASM): $(PYTHON_RUNTIME_STATICLIB) $(PYTHON_RUNTIME_STUBS_
 	  -Wl,--shared \
 	  -Wl,--no-entry \
 	  -Wl,--export-dynamic \
-	  -Wl,--export=__wasm_set_libraries \
 	  -Wl,--export=cabi_realloc \
 	  -Wl,--unresolved-symbols=import-dynamic \
 	  -Wl,--allow-undefined \
@@ -682,56 +579,56 @@ $(PYTHON_RUNTIME_MAIN_WASM): $(PYTHON_RUNTIME_STATICLIB) $(PYTHON_RUNTIME_STUBS_
 	  -o $@
 	@printf '✓  main.wasm: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
-# ---- Step 7: inject-capture (Rust tool) ----
-# Post-link processor that wires the host's dyld.initialize into a
-# start function of an injected core module. See tools/inject-capture/
-# for details.
+# ---- libffi.so: libffi's entry points, failing (see the source) ----
+$(PYTHON_RUNTIME_LIBFFI_SO): components/python-runtime/src/libffi.c
+	@mkdir -p $(@D)
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -O2 -Wall -Wextra -shared \
+	  -Wl,--unresolved-symbols=import-dynamic $< -o $@
 
-$(PYTHON_RUNTIME_INJECT_CAPTURE): tools/inject-capture/Cargo.toml tools/inject-capture/src/main.rs
-	CARGO_TARGET_DIR=$(PYTHON_RUNTIME_CARGO_TARGET)/inject-capture cargo build \
-	  --manifest-path tools/inject-capture/Cargo.toml --release
+# ---- dist/python-engine/: the modules, stripped, and engine.json ----
+$(PYTHON_ENGINE_DIR)/engine.json: $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_LIBFFI_SO) $(PYTHON_LIB_SO)
+	rm -rf $(PYTHON_ENGINE_DIR)
+	@mkdir -p $(PYTHON_ENGINE_DIR)
+	@set -e; for f in main.wasm=$(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_ENGINE_LIBRARIES); do \
+	  name=$${f%%=*}; src=$${f#*=}; \
+	  if [ "$(KEEP_DEBUG)" = 1 ]; then cp $$src $(PYTHON_ENGINE_DIR)/$$name; \
+	  else wasm-tools strip $$src -o $(PYTHON_ENGINE_DIR)/$$name; fi; \
+	done
+	@set -e; { \
+	  printf '{\n  "main": "main.wasm",\n  "libraries": [\n'; \
+	  sep=''; for f in $(PYTHON_ENGINE_LIBRARIES); do \
+	    name=$${f%%=*}; printf '%s    {"name": "%s", "file": "%s"}' "$$sep" $$name $$name; sep=$$',\n'; \
+	  done; \
+	  printf '\n  ]\n}\n'; \
+	} > $@.tmp && mv $@.tmp $@
+	@printf '✓  python engine:\n'; ls -lh $(PYTHON_ENGINE_DIR) | awk 'NR>1 {print "    "$$5"  "$$NF}'
 
-# ---- Step 8: compose the pre-component ----
-# `wasm-tools component link` composes main + libpython3.14.so + libc.so
-# + libdl.so + wasi-emulated-* + init_dyld sibling into a single
-# pre-component. --dl-openable flags every composed library so the
-# toolchain-generated init module enumerates them in
-# __wasm_set_libraries — which our Rust shim forwards to
-# dyld.set-libraries.
+# =============================================================================
+# particle-link — links the Python engine with a particle's native
+# libraries: `prepare` at particle build, `link` at first run. A
+# wasm32-wasip2 command the runtime runs. See components/particle-link.
+# =============================================================================
 
-$(PYTHON_RUNTIME_PRE_COMPONENT): $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_INIT_DYLD_WASM) $(PYTHON_RUNTIME_DYLD_LIBDL_SO) $(PYTHON_RUNTIME_LIBFFI_SO)
-	wasm-tools component link \
-	  main.wasm=$(PYTHON_RUNTIME_MAIN_WASM) \
-	  --dl-openable libpython3.14.so=$(PYTHON_LIB_SO) \
-	  --dl-openable libc.so=$(WASI_SYSROOT_SHARED)/libc.so \
-	  --dl-openable libdl.so=$(PYTHON_RUNTIME_DYLD_LIBDL_SO) \
-	  --dl-openable libffi.so=$(PYTHON_RUNTIME_LIBFFI_SO) \
-	  --dl-openable libwasi-emulated-signal.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-signal.so \
-	  --dl-openable libwasi-emulated-getpid.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-getpid.so \
-	  --dl-openable libwasi-emulated-process-clocks.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-process-clocks.so \
-	  --dl-openable init_dyld.so=$(PYTHON_RUNTIME_INIT_DYLD_WASM) \
-	  -o $@
-	@printf '✓  pre-inject: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
+PARTICLE_LINK_CARGO_TARGET := $(CARGO_TARGET_BASE)/particle-link
 
-# ---- Step 9: inject-capture + strip ----
-# Inject the capture core module, then wasm-tools strip removes DWARF
-# (libpython alone is ~21MB of debug info).
-#
-# Pass `KEEP_DEBUG=1` to skip the strip step — useful for debugging
-# trap stack traces with full DWARF symbols available. The resulting
-# .wasm is much larger (~35M vs 13M); re-running `make runtime-embed`
-# afterward also re-embeds the debug-enabled wasm into the runtime
-# binary, so the debug info reaches wazero at instantiation time.
+# The WASI that particle-link fixes libraries up to import: the WIT of
+# the gotime this module builds with, encoded. Regenerate it when gotime's
+# WASI version moves: `make particle-link-wit`.
+GOTIME_DIR = $(shell go list -m -f '{{.Dir}}' github.com/mpoindexter/gotime)
 
-$(DIST_DIR)/particle-python-runtime.wasm: $(PYTHON_RUNTIME_PRE_COMPONENT) $(PYTHON_RUNTIME_INJECT_CAPTURE)
-	$(PYTHON_RUNTIME_INJECT_CAPTURE) $< $@.injected
-ifeq ($(KEEP_DEBUG),1)
-	@echo "KEEP_DEBUG=1: skipping wasm-tools strip (DWARF preserved)"
-	mv $@.injected $@
-else
-	wasm-tools strip $@.injected -o $@
-	rm -f $@.injected
-endif
+particle-link-wit:
+	wasm-tools component wit --wasm $(GOTIME_DIR)/wasi/wit \
+	  -o components/particle-link/wit/wasi-0.2.12.wasm
+
+particle-link: $(DIST_DIR)/particle-link.wasm
+
+$(DIST_DIR)/particle-link.wasm: components/particle-link/Cargo.toml components/particle-link/Cargo.lock \
+    $(wildcard components/particle-link/src/*.rs) components/particle-link/wit/wasi-0.2.12.wasm
+	@mkdir -p $(DIST_DIR) $(PARTICLE_LINK_CARGO_TARGET)
+	CARGO_TARGET_DIR=$(PARTICLE_LINK_CARGO_TARGET) cargo build \
+	  --manifest-path components/particle-link/Cargo.toml \
+	  --target wasm32-wasip2 --release
+	wasm-tools strip $(PARTICLE_LINK_CARGO_TARGET)/wasm32-wasip2/release/particle-link.wasm -o $@
 	@printf '✓  '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
 # =============================================================================
@@ -803,10 +700,7 @@ clean:
 	rm -rf components/typecheck/build components/typecheck/node_modules
 	rm -rf components/wasm-example/wit
 	rm -rf components/python-runtime/wit
-	rm -rf components/dyld-libdl/wit/deps
-	rm -rf components/libffi-wasi-bridge/wit/deps
 	rm -rf $(JS_RUNTIME_CARGO_TARGET) $(TYPECHECK_CARGO_TARGET) \
 	       $(PIP_RESOLVE_CARGO_TARGET) $(WASM_EXAMPLE_CARGO_TARGET) \
-	       $(PYTHON_RUNTIME_CARGO_TARGET) $(PYTHON_RUNTIME_DYLD_LIBDL_CARGO_TARGET) \
-	       $(PYTHON_RUNTIME_LIBFFI_CARGO_TARGET)
+	       $(PYTHON_RUNTIME_CARGO_TARGET) $(PARTICLE_LINK_CARGO_TARGET)
 	rm -rf $(PYBUILD_DIR)

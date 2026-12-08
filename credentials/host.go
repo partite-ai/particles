@@ -5,7 +5,9 @@ import (
 	"errors"
 	"fmt"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/credentials"
+	"github.com/mpoindexter/gotime/component"
+
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/credentials"
 )
 
 // PlaceholderPrefix is the fixed prefix the runtime/host stamps onto
@@ -20,7 +22,7 @@ import (
 const PlaceholderPrefix = "__particle_cred_"
 
 // -----------------------------------------------------------------------------
-// adapter: implements gen.Credentials on top of a particle-scoped
+// adapter: implements the credentials interface on top of a particle-scoped
 // Store. One adapter per particle instance — the store is already
 // pre-bound to a particle, so the adapter is purely the WIT/Go
 // translation layer.
@@ -30,11 +32,7 @@ type adapter struct {
 	store Store
 }
 
-var _ gen.Credentials = (*adapter)(nil)
-
-func newAdapter(store Store) *adapter {
-	return &adapter{store: store}
-}
+var _ gen.Impl = (*adapter)(nil)
 
 // IDFromPlaceholder reverses the placeholder format applied here:
 // strips PlaceholderPrefix and returns (id, true) if the input was
@@ -53,24 +51,20 @@ func placeholderFor(id string) string { return PlaceholderPrefix + id }
 // GetPlaceholder reads metadata only — no secrets cross the
 // adapter at this stage. The wasi:http policy fetches secret slots
 // at substitution time, so the placeholder path stays cheap.
-func (a *adapter) GetPlaceholder(ctx context.Context, name string) (gen.ResultPlaceholderInfoCredentialError, error) {
+func (a *adapter) GetPlaceholder(ctx context.Context, name string) (gen.PlaceholderInfo, error) {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
-		return gen.ResultPlaceholderInfoCredentialErrorErr{Value: errToCredentialError(err)}, nil
+		return gen.PlaceholderInfo{}, errToCredentialError(err)
 	}
 
 	apply, ok := applySpecForMeta(desc.Meta)
 	if !ok {
-		return gen.ResultPlaceholderInfoCredentialErrorErr{
-			Value: gen.CredentialErrorTypeMismatch{Value: typeMismatchMessageForPlaceholder(name, desc.Meta)},
-		}, nil
+		return gen.PlaceholderInfo{}, gen.CredentialErrorTypeMismatch{Value: typeMismatchMessageForPlaceholder(name, desc.Meta)}
 	}
 
-	return gen.ResultPlaceholderInfoCredentialErrorOk{
-		Value: gen.PlaceholderInfo{
-			Placeholder: placeholderFor(desc.ID),
-			Apply:       apply,
-		},
+	return gen.PlaceholderInfo{
+		Placeholder: placeholderFor(desc.ID),
+		Apply:       apply,
 	}, nil
 }
 
@@ -79,40 +73,38 @@ func (a *adapter) GetPlaceholder(ctx context.Context, name string) (gen.ResultPl
 // set for (particle, name). Particles that declare multiple
 // alternative methods (e.g. oauth2 + apikey) call this to find
 // out which method backs the named credential.
-func (a *adapter) GetConfiguredMethod(ctx context.Context, name string) (gen.ResultOptionStringCredentialError, error) {
+func (a *adapter) GetConfiguredMethod(ctx context.Context, name string) (component.Option[string], error) {
 	method, err := a.store.ConfiguredMethod(ctx, name)
 	if err != nil {
-		return gen.ResultOptionStringCredentialErrorErr{Value: errToCredentialError(err)}, nil
+		return component.None[string](), errToCredentialError(err)
 	}
 	if method == "" {
-		return gen.ResultOptionStringCredentialErrorOk{Value: gen.NoneString()}, nil
+		return component.None[string](), nil
 	}
-	return gen.ResultOptionStringCredentialErrorOk{Value: gen.SomeString(method)}, nil
+	return component.Some(method), nil
 }
 
 // GetRaw is the only adapter method that reads a secret — the
 // `value` of a RawMeta entry is what the particle wants. Two-step:
 // resolve the entry by name, then read SecretRoleValue.
-func (a *adapter) GetRaw(ctx context.Context, name string) (gen.ResultStringCredentialError, error) {
+func (a *adapter) GetRaw(ctx context.Context, name string) (string, error) {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
-		return gen.ResultStringCredentialErrorErr{Value: errToCredentialError(err)}, nil
+		return "", errToCredentialError(err)
 	}
 	if _, ok := desc.Meta.(RawMeta); !ok {
-		return gen.ResultStringCredentialErrorErr{
-			Value: gen.CredentialErrorTypeMismatch{
-				Value: fmt.Sprintf("getRaw is only valid for raw credentials; %q is %s", name, desc.Meta.Kind()),
-			},
-		}, nil
+		return "", gen.CredentialErrorTypeMismatch{
+			Value: fmt.Sprintf("getRaw is only valid for raw credentials; %q is %s", name, desc.Meta.Kind()),
+		}
 	}
 	value, err := a.store.ReadSecret(ctx, desc.ID, SecretRoleValue)
 	if err != nil {
 		// Both ErrNotFound and ErrSecretNotSet surface as
 		// not-configured here — the entry exists but no
 		// usable value is available.
-		return gen.ResultStringCredentialErrorErr{Value: errToCredentialError(err)}, nil
+		return "", errToCredentialError(err)
 	}
-	return gen.ResultStringCredentialErrorOk{Value: string(value)}, nil
+	return string(value), nil
 }
 
 // applySpecForMeta returns the WIT apply-spec for metadata variants
@@ -133,10 +125,10 @@ func applySpecForMeta(m Metadata) (gen.ApplySpec, bool) {
 func liftApplySpec(s ApplySpec) gen.ApplySpec {
 	out := gen.ApplySpec{Kind: liftApplyKind(s.Kind)}
 	if s.Name != "" {
-		out.Name = gen.SomeString(s.Name)
+		out.Name = component.Some(s.Name)
 	}
 	if s.Scheme != "" {
-		out.Scheme = gen.SomeString(s.Scheme)
+		out.Scheme = component.Some(s.Scheme)
 	}
 	return out
 }

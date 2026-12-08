@@ -65,8 +65,6 @@ RUN curl --proto '=https' --tlsv1.2 -sSf https://sh.rustup.rs \
   && rustup toolchain install 1.96.0 --profile minimal --target wasm32-wasip2
 
 # Install wasm-tools (uses the rustup toolchain installed above).
-# 1.257.0+ rejects the hand-written init_dyld.wat at `component link`:
-# direct WIT imports now need component-type metadata.
 RUN cargo install --locked --root /usr/local wasm-tools --version 1.256.0
 
 # Install wasi-sdk for cross-compiling C/C++ to wasm32-wasip2. Used by the
@@ -164,7 +162,7 @@ RUN npm install -g esbuild@^0.25.0 typescript@^5.6.0
 # install Python + componentize-py. uv is preferred over distro python so
 # the version is controlled per-project; componentize-py is the build-time
 # tool used by components/python-runtime to bake CPython + the bootstrap
-# module into particle-python-runtime.wasm.
+# module into the Python engine.
 ENV UV_INSTALL_DIR=/home/node/.local/bin
 ENV PATH=/home/node/.local/bin:$PATH
 RUN curl -LsSf https://astral.sh/uv/install.sh | sh \

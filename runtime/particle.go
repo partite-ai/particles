@@ -4,23 +4,20 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"io"
 	"io/fs"
 	"strings"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	wc "github.com/partite-ai/wacogo"
-	"github.com/partite-ai/wacogo/host"
-	"github.com/partite-ai/wacogo/wasi"
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/mpoindexter/gotime"
+	"github.com/mpoindexter/gotime/component"
+	"github.com/mpoindexter/gotime/wasi"
 
 	"github.com/partite-ai/particles/credentials"
-	wcdyld "github.com/partite-ai/particles/internal/host/gen/particle/host/dyld"
-	wclibffi "github.com/partite-ai/particles/internal/host/gen/particle/host/libffi"
+	gen_health "github.com/partite-ai/particles/internal/bindings/particle/runtime/health"
+	gen_manifest "github.com/partite-ai/particles/internal/bindings/particle/runtime/manifest"
+	gen_tools "github.com/partite-ai/particles/internal/bindings/particle/runtime/tools"
 	"github.com/partite-ai/particles/internal/hostmeter"
-	"github.com/partite-ai/particles/internal/runtime/dyld"
-	"github.com/partite-ai/particles/internal/runtime/libffi"
 	"github.com/partite-ai/particles/internal/trace"
 	"github.com/partite-ai/particles/kv"
 )
@@ -157,26 +154,24 @@ func (e *HealthError) Error() string {
 // [Runtime.NewParticle], call ListTools / CallTool / Ping against
 // it, and Close when done.
 //
-// Goroutine-safety: the underlying QuickJS engine serializes calls
-// per instance — concurrent CallTool invocations against the same
-// Particle queue inside the runtime. Hosts that want concurrency
-// should spin multiple Particles for the same particle artifact.
+// A Particle is not safe for concurrent use: it is one wasm
+// instance, which runs one call at a time. Hosts must not call
+// ListTools, CallTool or Ping on it from several goroutines at once;
+// to serve calls concurrently, serialize them or create one
+// Particle per concurrent caller from the same artifact.
 type Particle struct {
 	manifest Manifest
-	inst     *wc.ComponentInstance
-	wasi     *wasi.World
 
-	// hostInsts owns every per-particle WIT-host instance the
-	// runtime stood up — logging, credentials, oauth, signing,
-	// kv. Close walks them in build order's reverse so each
-	// layer's resources release cleanly.
-	hostInsts []*host.ComponentInstance
+	// store holds the particle's instance and everything it made;
+	// its data is the particle's [particleHost].
+	store *gotime.Store
+	inst  *component.Instance
 
-	// ownComp is the component a wasm particle loaded for itself,
-	// which Close releases, or nil for a particle on a shared runtime
-	// image. Without the release, the engine keeps every wasm
-	// particle's compiled code until it closes.
-	ownComp *wc.Component
+	// ownComp and ownPre are the component a wasm particle compiled
+	// for itself, which Close releases, or nil for a particle on a
+	// shared language runtime.
+	ownComp *component.Component
+	ownPre  *component.InstancePre
 
 	// Captured wasi:cli/stderr — surfaced when a wasm trap
 	// hides the actual diagnostic. Reset by readStderr.
@@ -253,23 +248,25 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// loaded fresh from particle.wasm in the artifact. All three
 	// kinds export the same particle:runtime contract.
 	selectedRuntime := manifest.ResolvedRuntime()
-	comp, err := r.preloadedComponentFor(ctx, selectedRuntime)
+	pre, err := r.preloadedInstancePre(ctx, selectedRuntime, particleFS)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 	}
 	// ownComp is the component a wasm particle loads for itself. The
 	// particle owns it, and Close releases its compiled code; until
 	// NewParticle hands the particle back, a failure releases it here.
-	var ownComp *wc.Component
+	var ownComp *component.Component
+	var ownPre *component.InstancePre
 	if selectedRuntime == RuntimeWasm {
-		comp, err = r.loadWasmComponent(ctx, particleFS)
+		ownComp, ownPre, err = r.loadWasmComponent(particleFS)
 		if err != nil {
 			return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 		}
-		ownComp = comp
+		pre = ownPre
 		defer func() {
 			if ownComp != nil {
-				_ = ownComp.Close(ctx)
+				ownPre.Close()
+				ownComp.Close()
 			}
 		}()
 	}
@@ -291,7 +288,7 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 	}
 	builtins := map[string]fs.FS{"particle": particleFS}
-	wasiEnv := [][2]string(nil)
+	var wasiEnv []string
 	if selectedRuntime == RuntimePython {
 		stdlibFS, err := pythonStdlibFS()
 		if err != nil {
@@ -303,10 +300,7 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 		}
 		builtins[pythonStdlibMountPath] = stdlibFS
 		builtins["runtime"] = bootstrapFS
-		wasiEnv = [][2]string{
-			{"PYTHONHOME", "/usr/local"},
-			{"PYTHONNOUSERSITE", "1"},
-		}
+		wasiEnv = []string{"PYTHONHOME=/usr/local", "PYTHONNOUSERSITE=1"}
 	}
 	builtinFS := newMountedFS(builtins)
 
@@ -315,8 +309,8 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// longest-matching preopen, so "/data" wins over the catch-all "/".
 	// buildMountPreopens validates against the manifest (required
 	// present, undeclared rejected, read-only enforced).
-	entries := []*preopens.PreopenEntry{
-		{Path: "/", Root: ".", FS: preopens.ImmutableFS{FS: builtinFS}},
+	entries := []wasi.Preopen{
+		{Path: "/", FS: wasi.ImmutableFS{FS: builtinFS}},
 	}
 	userEntries, err := buildMountPreopens(manifest, mounts)
 	if err != nil {
@@ -333,8 +327,6 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	entries = append(entries, userEntries...)
 
 	policy := newHTTPPolicyDescriptor(manifest.Capabilities.HTTP.AllowedHosts)
-
-	listener := hostmeter.Listener{}
 
 	// HTTP wiring branches on introspect mode:
 	//   - Normal: per-particle httpPolicy that gates against
@@ -376,39 +368,18 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	}
 
 	stderr := &stderrTail{}
-	w, err := wasi.NewWorld(ctx, r.cfg.Engine, &wasi.Config{
-		Args:         []string{"particle-runtime"},
-		Env:          wasiEnv,
-		Preopens:     preopens.NewMultiFSPreopens(entries),
-		Stdin:        strings.NewReader(""),
-		Stdout:       io.Discard,
-		Stderr:       stderr,
-		CallListener: listener,
-		HttpClient:   httpClient,
+	w := wasi.New(wasi.Config{
+		Args:       []string{"particle-runtime"},
+		Env:        wasiEnv,
+		Preopens:   entries,
+		Stderr:     stderr,
+		HTTPClient: httpClient,
 	})
-	if err != nil {
-		return nil, fmt.Errorf("runtime: build wasi world: %w", err)
-	}
-
-	// Track every per-particle host instance so Close can
-	// release them. The slice doubles as the cleanup-on-error
-	// path: failures partway through wire-up close everything
-	// that was built so far.
-	var hostInsts []*host.ComponentInstance
-	closeAll := func() {
-		for i := len(hostInsts) - 1; i >= 0; i-- {
-			_ = hostInsts[i].Close(ctx)
-		}
-		_ = w.Close(ctx)
-	}
 
 	// wasi:logging is a JS-runtime-only import: the QuickJS engine
 	// routes console.* through it. The Python runtime writes
 	// directly to wasi:cli/stderr (captured by the per-instance
-	// stderr buffer just below the wasi.Config above), so it doesn't
-	// declare wasi:logging in its world and doesn't need an instance
-	// wired up here. Going engine-agnostic on the rest keeps the
-	// host wire-up flat — no big switch on selectedRuntime.
+	// stderr buffer above), so it doesn't import wasi:logging.
 	//
 	// We wrap the user-supplied log callback so every log line ALSO
 	// lands in the per-particle stderr buffer. That keeps
@@ -416,51 +387,24 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// honest across JS and Python: both engines' diagnostics end up
 	// in the same buffer regardless of which sink they targeted on
 	// the guest side.
-	var loggingInst *host.ComponentInstance
-	if selectedRuntime == RuntimeJS {
-		userLog := cfg.log
-		mirrorLog := func(c context.Context, level LogLevel, scope, message string) {
-			if userLog != nil {
-				userLog(c, level, scope, message)
-			}
-			fmt.Fprintf(stderr, "[%s] %s\n", level, message)
+	userLog := cfg.log
+	mirrorLog := func(c context.Context, level LogLevel, scope, message string) {
+		if userLog != nil {
+			userLog(c, level, scope, message)
 		}
-		loggingInst, err = newLoggingHost(ctx, r.cfg.Engine, mirrorLog, host.WithCallListener(listener))
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: build wasi:logging host: %w", err)
-		}
-		hostInsts = append(hostInsts, loggingInst)
+		fmt.Fprintf(stderr, "[%s] %s\n", level, message)
 	}
 
-	// Wire the four particle:host capabilities. Every import
-	// must be satisfied at instantiation (the runtime.wasm
-	// imports them unconditionally); when the caller opted out
-	// of a Store, we build the host against a do-nothing scope.
-	credInst, err := r.cfg.Credentials.NewCredentialsInstance(ctx, credStore, host.WithCallListener(listener))
+	// The particle:host capabilities. Every runtime imports them
+	// unconditionally, so they must be satisfied at instantiation.
+	credHost, err := r.cfg.Credentials.NewHost(credStore, policy)
 	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("runtime: build credentials host instance: %w", err)
+		return nil, fmt.Errorf("runtime: build credentials host: %w", err)
 	}
-	hostInsts = append(hostInsts, credInst)
-
-	oauthInst, err := r.cfg.Credentials.NewOAuthInstance(ctx, credStore, policy, host.WithCallListener(listener))
-	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("runtime: build oauth host instance: %w", err)
-	}
-	hostInsts = append(hostInsts, oauthInst)
-
-	signingInst, err := r.cfg.Credentials.NewSigningInstance(ctx, credStore, host.WithCallListener(listener))
-	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("runtime: build signing host instance: %w", err)
-	}
-	hostInsts = append(hostInsts, signingInst)
 
 	// KV is gated by the manifest: undeclared particles get a
 	// denied-trap Store so every kv call surfaces
-	// kv-error::not-declared. The host instance is wired either way
+	// kv-error::not-declared. The capability is served either way
 	// because the guest's WIT-level import of particle:host/kv@0.1.0
 	// is unconditional — skipping it would fail instantiation rather
 	// than failing the kv call at use time.
@@ -475,76 +419,29 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	if !cfg.introspectMode && !manifest.Capabilities.KVGranted() {
 		kvActive = kv.NewDeniedTrapStore()
 	}
-	kvInst, err := r.cfg.KV.NewInstance(ctx, kvActive, host.WithCallListener(listener))
+	kvHost, err := kv.NewHost(kvActive)
 	if err != nil {
-		closeAll()
-		return nil, fmt.Errorf("runtime: build kv host instance: %w", err)
-	}
-	hostInsts = append(hostInsts, kvInst)
-
-	imports := append(
-		w.Imports(),
-		wc.WithInstanceImport("particle:host/credentials@0.1.0", credInst.Core()),
-		wc.WithInstanceImport("particle:host/oauth@0.1.0", oauthInst.Core()),
-		wc.WithInstanceImport("particle:host/signing@0.1.0", signingInst.Core()),
-		wc.WithInstanceImport("particle:host/kv@0.1.0", kvInst.Core()),
-	)
-	if loggingInst != nil {
-		imports = append(imports, wc.WithInstanceImport(loggingInterfaceName, loggingInst.Core()))
+		return nil, fmt.Errorf("runtime: build kv host: %w", err)
 	}
 
-	// Python runtime imports particle:host/dyld@0.1.0 unconditionally
-	// (its libpython.so + .so extensions resolve through this host
-	// adapter). The dyld adapter resolves an absolute dlopen path
-	// (e.g. "/particle/_deps/site-packages/foo.abi3.so") against a
-	// single fs.FS by stripping the leading "/", so we hand it a
-	// mountedFS that overlays the same preopens wasi:filesystem serves,
-	// keyed by guest path. dlopen only reads, so RO-wrapped mounts are
-	// fine here.
-	if selectedRuntime == RuntimePython {
-		dyldAdapter, err := dyld.NewAdapter(dyld.AdapterConfig{
-			Engine: r.cfg.Engine,
-			FS:     builtinFS,
-		})
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: build dyld adapter: %w", err)
+	store := gotime.NewStore(r.cfg.Engine, &particleHost{
+		wasi:        w,
+		logging:     &loggingImpl{cb: mirrorLog},
+		credentials: credHost,
+		kv:          kvHost,
+	})
+	// Host calls don't count against a call's CPU budget.
+	store.SetHostCallObserver(hostmeter.Observer{})
+	if r.cfg.MemoryLimit != 0 {
+		if err := store.SetLimits(gotime.Limits{Memory: r.cfg.MemoryLimit}); err != nil {
+			store.Close()
+			return nil, fmt.Errorf("runtime: limit memory: %w", err)
 		}
-		dyldFac, err := r.dyldFactoryFor(ctx)
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: init dyld factory: %w", err)
-		}
-		dyldInst, err := dyldFac.NewInstance(ctx, dyldAdapter, nil, host.WithCallListener(listener))
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: build dyld host instance: %w", err)
-		}
-		hostInsts = append(hostInsts, dyldInst)
-		imports = append(imports, wc.WithInstanceImport(wcdyld.InterfaceName, dyldInst.Core()))
-
-		// libffi adapter — cffi-built .so files (when dlopened by dyld)
-		// route ffi_call through this. The trampoline generator needs
-		// the same wazero runtime + the eventual main module reference
-		// (set lazily once the python-runtime component instantiates).
-		libffiAdapter := libffi.NewAdapter(r.cfg.Engine.WazeroRuntime())
-		libffiFac, err := r.libffiFactoryFor(ctx)
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: init libffi factory: %w", err)
-		}
-		libffiInst, err := libffiFac.NewInstance(ctx, libffiAdapter, nil, host.WithCallListener(listener))
-		if err != nil {
-			closeAll()
-			return nil, fmt.Errorf("runtime: build libffi host instance: %w", err)
-		}
-		hostInsts = append(hostInsts, libffiInst)
-		imports = append(imports, wc.WithInstanceImport(wclibffi.InterfaceName, libffiInst.Core()))
 	}
 
-	inst, err := comp.Instantiate(ctx, imports...)
+	inst, err := pre.Instantiate(ctx, store)
 	if err != nil {
-		closeAll()
+		store.Close()
 		return nil, fmt.Errorf("runtime: instantiate: %w\nstderr:\n%s", err, stderrSinkBytes(stderr))
 	}
 
@@ -557,12 +454,12 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// is unsafe.
 
 	p := &Particle{
-		manifest:  manifest,
-		inst:      inst,
-		wasi:      w,
-		hostInsts: hostInsts,
-		stderr:    stderr,
-		ownComp:   ownComp,
+		manifest: manifest,
+		store:    store,
+		inst:     inst,
+		stderr:   stderr,
+		ownComp:  ownComp,
+		ownPre:   ownPre,
 	}
 	ownComp = nil
 	return p, nil
@@ -571,38 +468,36 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 // Manifest returns the particle's parsed manifest (read-only).
 func (p *Particle) Manifest() Manifest { return p.manifest }
 
-// Close releases the per-particle wasm instance, the per-particle
-// host instances (logging, credentials, oauth, signing, kv), the
-// wasi world, and a wasm particle's own component. Safe to call once.
+// Close releases the particle: its instance, everything the instance
+// made (open files, pending HTTP bodies), and a wasm particle's own
+// compiled component. Safe to call more than once.
 func (p *Particle) Close(ctx context.Context) error {
-	var first error
-	if p.inst != nil {
-		if err := p.inst.Close(ctx); err != nil {
-			first = err
-		}
-		p.inst = nil
-	}
-	// Host instances close in reverse build order so each
-	// layer's resources release cleanly.
-	for i := len(p.hostInsts) - 1; i >= 0; i-- {
-		if err := p.hostInsts[i].Close(ctx); err != nil && first == nil {
-			first = err
-		}
-	}
-	p.hostInsts = nil
-	if p.wasi != nil {
-		if err := p.wasi.Close(ctx); err != nil && first == nil {
-			first = err
-		}
-		p.wasi = nil
+	var errs []error
+	if p.store != nil {
+		errs = append(errs, p.store.Close())
+		p.store, p.inst = nil, nil
 	}
 	if p.ownComp != nil {
-		if err := p.ownComp.Close(ctx); err != nil && first == nil {
-			first = err
-		}
-		p.ownComp = nil
+		errs = append(errs, p.ownPre.Close(), p.ownComp.Close())
+		p.ownComp, p.ownPre = nil, nil
 	}
-	return first
+	return errors.Join(errs...)
+}
+
+// call runs f, a call into the particle named op, under the CPU budget
+// in opts, as a trace task named traceName. A call the budget cut
+// short is a *BudgetExceededError.
+func (p *Particle) call(ctx context.Context, op, traceName string, opts []CallOption, f func(ctx context.Context) error) error {
+	if p.store == nil {
+		return fmt.Errorf("runtime: %s: particle is closed", op)
+	}
+	ctx, lim, stop := armLimit(ctx, opts)
+	defer stop()
+	err := trace.Call(ctx, traceName, f)
+	if lim != nil && lim.Tripped() {
+		return &BudgetExceededError{Op: op, Budget: lim.budget, Used: lim.Used()}
+	}
+	return err
 }
 
 // -----------------------------------------------------------------------------
@@ -655,50 +550,31 @@ func (p *Particle) ensureSchemas() (inputs, outputs map[string]*jsonschema.Resol
 // callers (CallTool, `particle run`, MCP serving) read the
 // declared tools from the manifest instead — see [Manifest.ToolDefs].
 func (p *Particle) ListTools(ctx context.Context, opts ...CallOption) ([]ToolDef, error) {
-	iface := p.inst.ExportedInstance(toolsInterface)
-	if iface == nil {
-		return nil, fmt.Errorf("runtime: missing exported instance %q", toolsInterface)
+	tools, err := gen_tools.Bind(p.inst)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: %s: %w", toolsInterface, err)
 	}
-	fn := iface.ExportedFunc("list-tools")
-	if fn == nil {
-		return nil, fmt.Errorf("runtime: %s does not export list-tools", toolsInterface)
-	}
-	ctx, lim, stop := armLimit(ctx, opts)
-	defer stop()
-	results, err := trace.TracedCall(ctx, "list-tools", fn)
-	if lim != nil && lim.Tripped() {
-		return nil, &BudgetExceededError{Op: "list-tools", Budget: lim.budget, Used: lim.Used()}
+	var defs []gen_tools.ToolDef
+	err = p.call(ctx, "list-tools", "list-tools", opts, func(ctx context.Context) error {
+		var err error
+		defs, err = tools.ListTools(ctx)
+		return err
+	})
+	var budget *BudgetExceededError
+	if errors.As(err, &budget) {
+		return nil, err
 	}
 	if err != nil {
 		return nil, p.wrapTrap(err, "list-tools")
 	}
-	if len(results) != 1 {
-		return nil, fmt.Errorf("list-tools returned %d results, want 1", len(results))
-	}
-	list, ok := results[0].(*wc.ValList)
-	if !ok {
-		return nil, fmt.Errorf("list-tools returned %T, want *wacogo.ValList", results[0])
-	}
-	out := make([]ToolDef, 0, list.Len())
-	for i := 0; i < list.Len(); i++ {
-		rec, ok := list.Get(i).(*wc.ValRecord)
-		if !ok {
-			return nil, fmt.Errorf("list-tools[%d] is %T, want *wacogo.ValRecord", i, list.Get(i))
+	out := make([]ToolDef, 0, len(defs))
+	for _, d := range defs {
+		td := ToolDef{Name: d.Name, Description: d.Description}
+		if d.InputSchemaJson != "" {
+			td.InputSchemaJSON = []byte(d.InputSchemaJson)
 		}
-		td := ToolDef{}
-		if v, _ := rec.Field("name").(wc.ValString); v != "" {
-			td.Name = string(v)
-		}
-		if v, _ := rec.Field("description").(wc.ValString); v != "" {
-			td.Description = string(v)
-		}
-		if v, _ := rec.Field("input-schema-json").(wc.ValString); v != "" {
-			td.InputSchemaJSON = []byte(v)
-		}
-		if opt, ok := rec.Field("output-schema-json").(*wc.ValOption); ok && !opt.IsNone() {
-			if v, ok := opt.Val().(wc.ValString); ok && v != "" {
-				td.OutputSchemaJSON = []byte(v)
-			}
+		if d.OutputSchemaJson.Some && d.OutputSchemaJson.Val != "" {
+			td.OutputSchemaJSON = []byte(d.OutputSchemaJson.Val)
 		}
 		out = append(out, td)
 	}
@@ -731,47 +607,36 @@ func (p *Particle) CallTool(ctx context.Context, name string, argumentsJSON []by
 	// doesn't recognize) fall through to wasm so the runtime's
 	// own NotFound error path produces the canonical message.
 
-	iface := p.inst.ExportedInstance(toolsInterface)
-	if iface == nil {
-		return nil, fmt.Errorf("runtime: missing exported instance %q", toolsInterface)
-	}
-	fn := iface.ExportedFunc("call-tool")
-	if fn == nil {
-		return nil, fmt.Errorf("runtime: %s does not export call-tool", toolsInterface)
-	}
-	ctx, lim, stop := armLimit(ctx, opts)
-	defer stop()
-	results, err := trace.TracedCall(ctx, "call-tool-"+name, fn, wc.ValString(name), wc.ValString(string(argumentsJSON)))
-	if lim != nil && lim.Tripped() {
-		return nil, &BudgetExceededError{Op: "call-tool", Budget: lim.budget, Used: lim.Used()}
-	}
+	tools, err := gen_tools.Bind(p.inst)
 	if err != nil {
+		return nil, fmt.Errorf("runtime: %s: %w", toolsInterface, err)
+	}
+	var result string
+	err = p.call(ctx, "call-tool", "call-tool-"+name, opts, func(ctx context.Context) error {
+		var err error
+		result, err = tools.CallTool(ctx, name, string(argumentsJSON))
+		return err
+	})
+	if err != nil {
+		var budget *BudgetExceededError
+		if errors.As(err, &budget) {
+			return nil, err
+		}
+		if wErr, ok := err.(gen_tools.ToolError); ok {
+			te := toolErrorFromWIT(wErr)
+			te.Stderr = stderrSinkBytes(p.stderr)
+			return nil, te
+		}
 		return nil, p.wrapTrap(err, "call-tool")
 	}
-	if len(results) != 1 {
-		return nil, fmt.Errorf("call-tool returned %d results, want 1", len(results))
-	}
-	res, ok := results[0].(*wc.ValResult)
-	if !ok {
-		return nil, fmt.Errorf("call-tool returned %T, want *wacogo.ValResult", results[0])
-	}
-	if res.IsOk() {
-		s, ok := res.Ok().(wc.ValString)
-		if !ok {
-			return nil, fmt.Errorf("call-tool ok payload is %T, want ValString", res.Ok())
+	if vErr := validateToolOutput(outputSchemas[name], []byte(result)); vErr != nil {
+		return nil, &ToolError{
+			Kind:    ToolErrorKindHandlerError,
+			Message: fmt.Sprintf("result does not match output schema: %v", vErr),
+			Stderr:  stderrSinkBytes(p.stderr),
 		}
-		if vErr := validateToolOutput(outputSchemas[name], []byte(s)); vErr != nil {
-			return nil, &ToolError{
-				Kind:    ToolErrorKindHandlerError,
-				Message: fmt.Sprintf("result does not match output schema: %v", vErr),
-				Stderr:  stderrSinkBytes(p.stderr),
-			}
-		}
-		return []byte(s), nil
 	}
-	te := decodeToolError(res.Err())
-	te.Stderr = stderrSinkBytes(p.stderr)
-	return nil, te
+	return []byte(result), nil
 }
 
 // ManifestError is the typed error variant returned by
@@ -842,195 +707,110 @@ func appendDiagnostics(head, stack, stderr string) string {
 // own is the lower-level call that assumes the particle was already
 // instantiated under the right configuration.
 func (p *Particle) GetManifest(ctx context.Context, opts ...CallOption) (*Manifest, error) {
-	iface := p.inst.ExportedInstance(manifestInterface)
-	if iface == nil {
-		return nil, fmt.Errorf("runtime: missing exported instance %q", manifestInterface)
-	}
-	fn := iface.ExportedFunc("get-manifest")
-	if fn == nil {
-		return nil, fmt.Errorf("runtime: %s does not export get-manifest", manifestInterface)
-	}
-	ctx, lim, stop := armLimit(ctx, opts)
-	defer stop()
-	results, err := trace.TracedCall(ctx, "get-manifest", fn)
-	if lim != nil && lim.Tripped() {
-		return nil, &BudgetExceededError{Op: "get-manifest", Budget: lim.budget, Used: lim.Used()}
-	}
+	exports, err := gen_manifest.Bind(p.inst)
 	if err != nil {
+		return nil, fmt.Errorf("runtime: %s: %w", manifestInterface, err)
+	}
+	var m gen_manifest.ParticleManifest
+	err = p.call(ctx, "get-manifest", "get-manifest", opts, func(ctx context.Context) error {
+		var err error
+		m, err = exports.GetManifest(ctx)
+		return err
+	})
+	if err != nil {
+		var budget *BudgetExceededError
+		if errors.As(err, &budget) {
+			return nil, err
+		}
+		if wErr, ok := err.(gen_manifest.ManifestError); ok {
+			me := manifestErrorFromWIT(wErr)
+			me.Stderr = stderrSinkBytes(p.stderr)
+			return nil, me
+		}
 		return nil, p.wrapTrap(err, "get-manifest")
 	}
-	if len(results) != 1 {
-		return nil, fmt.Errorf("get-manifest returned %d results, want 1", len(results))
-	}
-	res, ok := results[0].(*wc.ValResult)
-	if !ok {
-		return nil, fmt.Errorf("get-manifest returned %T, want *wacogo.ValResult", results[0])
-	}
-	if res.IsOk() {
-		rec, ok := res.Ok().(*wc.ValRecord)
-		if !ok {
-			return nil, fmt.Errorf("get-manifest ok payload is %T, want *wacogo.ValRecord", res.Ok())
-		}
-		return decodeManifestRecord(rec)
-	}
-	me := decodeManifestError(res.Err())
-	me.Stderr = stderrSinkBytes(p.stderr)
-	return nil, me
-}
-
-// decodeManifestError lifts the WIT `variant manifest-error` into
-// *ManifestError. Every payload case carries an `error-detail`
-// record { message, stack }; we decode both fields.
-func decodeManifestError(v wc.Val) *ManifestError {
-	variant, ok := v.(*wc.ValVariant)
-	if !ok {
-		return &ManifestError{
-			Kind:    ManifestErrorKindInvalidManifest,
-			Message: fmt.Sprintf("non-variant error payload %T", v),
-		}
-	}
-	me := &ManifestError{}
-	switch variant.Discriminant() {
-	case 0:
-		me.Kind = ManifestErrorKindBundleLoadError
-		me.Message, me.Stack = decodeErrorDetail(variant.Val())
-	case 1:
-		me.Kind = ManifestErrorKindInvalidManifest
-		me.Message, me.Stack = decodeErrorDetail(variant.Val())
-	default:
-		me.Kind = ManifestErrorKindInvalidManifest
-		me.Message = fmt.Sprintf("unknown manifest-error discriminant %d", variant.Discriminant())
-	}
-	return me
-}
-
-// decodeErrorDetail lifts the shared WIT `error-detail` record into
-// (message, stack). Stack is "" when the WIT option<string> was none.
-func decodeErrorDetail(v wc.Val) (message, stack string) {
-	rec, ok := v.(*wc.ValRecord)
-	if !ok {
-		return fmt.Sprintf("non-record error-detail payload %T", v), ""
-	}
-	message = stringField(rec, "message")
-	if opt, ok := rec.Field("stack").(*wc.ValOption); ok && !opt.IsNone() {
-		if s, ok := opt.Val().(wc.ValString); ok {
-			stack = string(s)
-		}
-	}
-	return message, stack
+	return manifestFromWIT(m), nil
 }
 
 // Ping invokes the particle's optional `ping` health-check. Returns
 // *HealthError when the particle didn't declare ping or when the
 // handler errored.
 func (p *Particle) Ping(ctx context.Context, opts ...CallOption) (*PingResult, error) {
-	iface := p.inst.ExportedInstance(healthInterface)
-	if iface == nil {
-		return nil, fmt.Errorf("runtime: missing exported instance %q", healthInterface)
-	}
-	fn := iface.ExportedFunc("ping")
-	if fn == nil {
-		return nil, fmt.Errorf("runtime: %s does not export ping", healthInterface)
-	}
-	ctx, lim, stop := armLimit(ctx, opts)
-	defer stop()
-	results, err := trace.TracedCall(ctx, "ping", fn)
-	if lim != nil && lim.Tripped() {
-		return nil, &BudgetExceededError{Op: "ping", Budget: lim.budget, Used: lim.Used()}
-	}
+	health, err := gen_health.Bind(p.inst)
 	if err != nil {
+		return nil, fmt.Errorf("runtime: %s: %w", healthInterface, err)
+	}
+	var res gen_health.PingResult
+	err = p.call(ctx, "ping", "ping", opts, func(ctx context.Context) error {
+		var err error
+		res, err = health.Ping(ctx)
+		return err
+	})
+	if err != nil {
+		var budget *BudgetExceededError
+		if errors.As(err, &budget) {
+			return nil, err
+		}
+		if wErr, ok := err.(gen_health.HealthError); ok {
+			he := healthErrorFromWIT(wErr)
+			he.Stderr = stderrSinkBytes(p.stderr)
+			return nil, he
+		}
 		return nil, p.wrapTrap(err, "ping")
 	}
-	if len(results) != 1 {
-		return nil, fmt.Errorf("ping returned %d results, want 1", len(results))
+	pr := &PingResult{Message: res.Message.Val, Details: res.Details.Val}
+	switch res.Status {
+	case gen_health.StatusOk:
+		pr.Status = PingStatusOK
+	case gen_health.StatusDegraded:
+		pr.Status = PingStatusDegraded
+	case gen_health.StatusUnhealthy:
+		pr.Status = PingStatusUnhealthy
 	}
-	res, ok := results[0].(*wc.ValResult)
-	if !ok {
-		return nil, fmt.Errorf("ping returned %T, want *wacogo.ValResult", results[0])
-	}
-	if res.IsOk() {
-		rec, ok := res.Ok().(*wc.ValRecord)
-		if !ok {
-			return nil, fmt.Errorf("ping ok payload is %T, want *wacogo.ValRecord", res.Ok())
-		}
-		return decodePingResult(rec), nil
-	}
-	he := decodeHealthError(res.Err())
-	he.Stderr = stderrSinkBytes(p.stderr)
-	return nil, he
+	return pr, nil
 }
 
 // -----------------------------------------------------------------------------
-// Decoders (variant / record → Go-idiomatic types)
+// WIT error variants → Go-idiomatic errors
 // -----------------------------------------------------------------------------
 
-// decodeToolError lifts the WIT `variant tool-error` into *ToolError.
-// Payload-carrying cases carry an `error-detail { message, stack }`.
-func decodeToolError(v wc.Val) *ToolError {
-	variant, ok := v.(*wc.ValVariant)
-	if !ok {
-		return &ToolError{Kind: ToolErrorKindHandlerError, Message: fmt.Sprintf("non-variant error payload %T", v)}
+// toolErrorFromWIT converts the WIT `variant tool-error` into
+// *ToolError. Payload-carrying cases carry an `error-detail
+// { message, stack }`.
+func toolErrorFromWIT(w gen_tools.ToolError) *ToolError {
+	switch v := w.(type) {
+	case gen_tools.ToolErrorNotFound:
+		return &ToolError{Kind: ToolErrorKindNotFound}
+	case gen_tools.ToolErrorInvalidArguments:
+		return &ToolError{Kind: ToolErrorKindInvalidArguments, Message: v.Value.Message, Stack: v.Value.Stack.Val}
+	case gen_tools.ToolErrorHandlerError:
+		return &ToolError{Kind: ToolErrorKindHandlerError, Message: v.Value.Message, Stack: v.Value.Stack.Val}
+	case gen_tools.ToolErrorCapabilityDenied:
+		return &ToolError{Kind: ToolErrorKindCapabilityDenied, Message: v.Value.Message, Stack: v.Value.Stack.Val}
 	}
-	te := &ToolError{}
-	switch variant.Discriminant() {
-	case 0:
-		te.Kind = ToolErrorKindNotFound
-	case 1:
-		te.Kind = ToolErrorKindInvalidArguments
-		te.Message, te.Stack = decodeErrorDetail(variant.Val())
-	case 2:
-		te.Kind = ToolErrorKindHandlerError
-		te.Message, te.Stack = decodeErrorDetail(variant.Val())
-	case 3:
-		te.Kind = ToolErrorKindCapabilityDenied
-		te.Message, te.Stack = decodeErrorDetail(variant.Val())
-	default:
-		te.Kind = ToolErrorKindHandlerError
-		te.Message = fmt.Sprintf("unknown tool-error discriminant %d", variant.Discriminant())
-	}
-	return te
+	return &ToolError{Kind: ToolErrorKindHandlerError, Message: fmt.Sprintf("unknown tool-error %T", w)}
 }
 
-func decodeHealthError(v wc.Val) *HealthError {
-	variant, ok := v.(*wc.ValVariant)
-	if !ok {
-		return &HealthError{Message: fmt.Sprintf("non-variant error payload %T", v)}
+// manifestErrorFromWIT converts the WIT `variant manifest-error` into
+// *ManifestError. Every case carries an `error-detail` record.
+func manifestErrorFromWIT(w gen_manifest.ManifestError) *ManifestError {
+	switch v := w.(type) {
+	case gen_manifest.ManifestErrorBundleLoadError:
+		return &ManifestError{Kind: ManifestErrorKindBundleLoadError, Message: v.Value.Message, Stack: v.Value.Stack.Val}
+	case gen_manifest.ManifestErrorInvalidManifest:
+		return &ManifestError{Kind: ManifestErrorKindInvalidManifest, Message: v.Value.Message, Stack: v.Value.Stack.Val}
 	}
-	he := &HealthError{}
-	switch variant.Discriminant() {
-	case 0:
-		he.NotImplemented = true
-	case 1:
-		he.Message, he.Stack = decodeErrorDetail(variant.Val())
-	default:
-		he.Message = fmt.Sprintf("unknown health-error discriminant %d", variant.Discriminant())
-	}
-	return he
+	return &ManifestError{Kind: ManifestErrorKindInvalidManifest, Message: fmt.Sprintf("unknown manifest-error %T", w)}
 }
 
-func decodePingResult(rec *wc.ValRecord) *PingResult {
-	pr := &PingResult{}
-	if v, ok := rec.Field("status").(*wc.ValEnum); ok {
-		switch v.Discriminant() {
-		case 0:
-			pr.Status = PingStatusOK
-		case 1:
-			pr.Status = PingStatusDegraded
-		case 2:
-			pr.Status = PingStatusUnhealthy
-		}
+func healthErrorFromWIT(w gen_health.HealthError) *HealthError {
+	switch v := w.(type) {
+	case gen_health.HealthErrorNotImplemented:
+		return &HealthError{NotImplemented: true}
+	case gen_health.HealthErrorHandlerError:
+		return &HealthError{Message: v.Value.Message, Stack: v.Value.Stack.Val}
 	}
-	if v, ok := rec.Field("message").(*wc.ValOption); ok && !v.IsNone() {
-		if s, ok := v.Val().(wc.ValString); ok {
-			pr.Message = string(s)
-		}
-	}
-	if v, ok := rec.Field("details").(*wc.ValOption); ok && !v.IsNone() {
-		if s, ok := v.Val().(wc.ValString); ok {
-			pr.Details = string(s)
-		}
-	}
-	return pr
+	return &HealthError{Message: fmt.Sprintf("unknown health-error %T", w)}
 }
 
 // wrapTrap surfaces the captured stderr alongside a wasm trap so

@@ -1,9 +1,9 @@
 // No `package` declaration: the Python runtime build assembles this
-// file onto runtime.wit before invoking componentize-py. See
+// file onto runtime.wit before building the engine's main module. See
 // `make python-runtime`.
 //
-// World definition for particle-python-runtime.wasm — the
-// componentize-py / CPython engine. Unlike the JS runtime's world,
+// World definition for the Python engine's main module — the CPython
+// engine. Unlike the JS runtime's world,
 /// wasi:* imports are declared explicitly here. componentize-py's
 /// binding generator requires them up front (wasm-rquickjs autodetects
 /// them from JS usage; CPython does not).
@@ -21,7 +21,6 @@ world python-runtime {
   import particle:host/oauth@0.1.0;
   import particle:host/signing@0.1.0;
   import particle:host/kv@0.1.0;
-  import particle:host/dyld@0.1.0;
 
   // wasi:http — only way out to the network from a Python particle.
   // Goes through the host's HTTPPolicy (allowlist + credential

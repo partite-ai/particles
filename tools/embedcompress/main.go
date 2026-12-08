@@ -2,7 +2,7 @@
 // to the output path. Used by the Makefile to shrink wasm artifacts
 // before they get baked in via go:embed.
 //
-// Single tool used by both runtime/embed and internal/build/wacogo/embed
+// Single tool used by both runtime/embed and internal/build/components/embed
 // so the compression parameters (klauspost/zstd, level
 // SpeedBestCompression) match what the matching decompressor in the
 // `runtime` package expects.

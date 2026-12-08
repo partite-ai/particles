@@ -28,7 +28,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/mpoindexter/gotime/wasi"
 )
 
 // FS is a writable fs.FS rooted at a host directory. Construct it with
@@ -134,14 +134,14 @@ func (d *dir) SymlinkAt(target, linkName string) error {
 // Compile-time guarantees the directory handle satisfies the capability
 // interfaces the wasi:filesystem host probes for.
 var (
-	_ fs.FS                 = (*FS)(nil)
-	_ fs.ReadDirFile        = (*dir)(nil)
-	_ preopens.OpenAter     = (*dir)(nil)
-	_ preopens.StatAter     = (*dir)(nil)
-	_ preopens.MkdirAter    = (*dir)(nil)
-	_ preopens.RmdirAter    = (*dir)(nil)
-	_ preopens.UnlinkAter   = (*dir)(nil)
-	_ preopens.ReadlinkAter = (*dir)(nil)
-	_ preopens.ChtimesAter  = (*dir)(nil)
-	_ preopens.SymlinkAter  = (*dir)(nil)
+	_ fs.FS             = (*FS)(nil)
+	_ fs.ReadDirFile    = (*dir)(nil)
+	_ wasi.OpenAter     = (*dir)(nil)
+	_ wasi.StatAter     = (*dir)(nil)
+	_ wasi.MkdirAter    = (*dir)(nil)
+	_ wasi.RmdirAter    = (*dir)(nil)
+	_ wasi.UnlinkAter   = (*dir)(nil)
+	_ wasi.ReadlinkAter = (*dir)(nil)
+	_ wasi.ChtimesAter  = (*dir)(nil)
+	_ wasi.SymlinkAter  = (*dir)(nil)
 )

@@ -3,12 +3,14 @@ package credentials
 import (
 	"context"
 	"errors"
+	"reflect"
 	"strings"
 	"testing"
 
-	"github.com/partite-ai/wacogo"
+	"github.com/mpoindexter/gotime"
+	"github.com/mpoindexter/gotime/component"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/credentials"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/credentials"
 )
 
 // fakeStore is a minimal in-test [Store] used to drive the
@@ -163,141 +165,74 @@ func (s *fakeStore) putWithSecrets(id, name string, meta Metadata, secrets map[S
 // Manager lifecycle
 // -----------------------------------------------------------------------------
 
-func TestManager_NewCredentialsInstance(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
+func TestManager_NewHost(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	h, err := mgr.NewHost(&fakeStore{}, nil)
 	if err != nil {
-		t.Fatalf("NewManager: %v", err)
+		t.Fatalf("NewHost: %v", err)
 	}
-	defer mgr.Close(ctx)
-
-	inst, err := mgr.NewCredentialsInstance(ctx, &fakeStore{})
-	if err != nil {
-		t.Fatalf("NewCredentialsInstance: %v", err)
-	}
-	defer inst.Close(ctx)
-	if inst.Core() == nil {
-		t.Error("instance core is nil")
+	if h == nil {
+		t.Fatal("NewHost returned nil Host")
 	}
 }
 
-func TestManager_NewOAuthInstance(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	defer mgr.Close(ctx)
-
-	inst, err := mgr.NewOAuthInstance(ctx, &fakeStore{}, nil)
-	if err != nil {
-		t.Fatalf("NewOAuthInstance: %v", err)
-	}
-	defer inst.Close(ctx)
-	if inst.Core() == nil {
-		t.Error("instance core is nil")
-	}
-}
-
-func TestManager_NewSigningInstance(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("NewManager: %v", err)
-	}
-	defer mgr.Close(ctx)
-
-	inst, err := mgr.NewSigningInstance(ctx, &fakeStore{})
-	if err != nil {
-		t.Fatalf("NewSigningInstance: %v", err)
-	}
-	defer inst.Close(ctx)
-	if inst.Core() == nil {
-		t.Error("instance core is nil")
-	}
-}
-
-// One Manager builds host instances for multiple capabilities
-// for the same particle in parallel — this is the wiring shape
-// a real runtime composition uses.
-func TestManager_BothCapabilitiesForOneParticle(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close(ctx)
-
+// One Host carries all three capabilities for a particle, each
+// backed by the same particle-scoped Store — this is the wiring
+// shape a real runtime composition uses.
+func TestManager_NewHost_WiresAllCapabilitiesToOneStore(t *testing.T) {
+	rf := &fakeRefresher{}
+	mgr := NewManager(ManagerConfig{Refresher: rf})
 	store := &fakeStore{}
-	credInst, err := mgr.NewCredentialsInstance(ctx, store)
+	policy := allowHostsPolicy{"good.example": {}}
+
+	h, err := mgr.NewHost(store, policy)
 	if err != nil {
 		t.Fatal(err)
 	}
-	defer credInst.Close(ctx)
-
-	oauthInst, err := mgr.NewOAuthInstance(ctx, store, nil)
-	if err != nil {
-		t.Fatal(err)
+	if h.creds == nil || h.oauth == nil || h.signing == nil {
+		t.Fatalf("Host has a nil capability: creds=%v oauth=%v signing=%v", h.creds, h.oauth, h.signing)
 	}
-	defer oauthInst.Close(ctx)
-
-	if credInst.Core() == oauthInst.Core() {
-		t.Error("credentials and oauth instances should be distinct host components")
+	if h.creds.store != store || h.oauth.store != store || h.signing.store != store {
+		t.Error("all capabilities should be backed by the store passed to NewHost")
+	}
+	if h.oauth.refresher != rf {
+		t.Errorf("oauth refresher = %T, want the Manager's refresher", h.oauth.refresher)
+	}
+	if !reflect.DeepEqual(h.oauth.policy, policy) {
+		t.Errorf("oauth policy = %v, want %v", h.oauth.policy, policy)
 	}
 }
 
-func TestNewManager_RejectsMissingEngine(t *testing.T) {
-	if _, err := NewManager(context.Background(), ManagerConfig{}); err == nil {
-		t.Error("expected error when Engine is nil")
-	}
-}
-
-func TestManager_RejectsNilStore(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close(ctx)
-
-	if _, err := mgr.NewCredentialsInstance(ctx, nil); err == nil {
-		t.Error("expected error for nil store")
-	}
-	if _, err := mgr.NewOAuthInstance(ctx, nil, nil); err == nil {
-		t.Error("expected error for nil store")
-	}
-	if _, err := mgr.NewSigningInstance(ctx, nil); err == nil {
+func TestManager_NewHost_RejectsNilStore(t *testing.T) {
+	mgr := NewManager(ManagerConfig{})
+	if _, err := mgr.NewHost(nil, nil); err == nil {
 		t.Error("expected error for nil store")
 	}
 }
 
-// nil Refresher → HTTPRefresher default. Only relevant when oauth
-// instances are actually used.
+// Define must accept the generated bindings against a fresh linker.
+func TestDefine(t *testing.T) {
+	e, err := gotime.NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer e.Close()
+	l := component.NewLinker(e)
+	defer l.Close()
+
+	h, err := NewManager(ManagerConfig{}).NewHost(&fakeStore{}, nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := Define(l, func(*gotime.Store) *Host { return h }); err != nil {
+		t.Fatalf("Define: %v", err)
+	}
+}
+
+// nil Refresher → HTTPRefresher default. Only relevant when the
+// oauth capability is actually used.
 func TestNewManager_NilRefresher_DefaultsToHTTPRefresher(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
-
-	mgr, err := NewManager(ctx, ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatal(err)
-	}
-	defer mgr.Close(ctx)
+	mgr := NewManager(ManagerConfig{})
 	if _, ok := mgr.refresher.(*HTTPRefresher); !ok {
 		t.Errorf("default refresher = %T, want *HTTPRefresher", mgr.refresher)
 	}
@@ -311,17 +246,16 @@ func TestAdapter_GetPlaceholder_Basic(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("id-1", "db_creds", BasicMeta{Username: "alice"}, nil)
 
-	a := newAdapter(store)
-	res, err := a.GetPlaceholder(context.Background(), "db_creds")
+	a := &adapter{store: store}
+	info, err := a.GetPlaceholder(context.Background(), "db_creds")
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
-	ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-	if ok.Value.Placeholder != PlaceholderPrefix+"id-1" {
-		t.Errorf("placeholder = %q, want %q", ok.Value.Placeholder, PlaceholderPrefix+"id-1")
+	if info.Placeholder != PlaceholderPrefix+"id-1" {
+		t.Errorf("placeholder = %q, want %q", info.Placeholder, PlaceholderPrefix+"id-1")
 	}
-	if ok.Value.Apply.Kind != gen.ApplyKindBasic {
-		t.Errorf("Apply.Kind = %v, want basic", ok.Value.Apply.Kind)
+	if info.Apply.Kind != gen.ApplyKindBasic {
+		t.Errorf("Apply.Kind = %v, want basic", info.Apply.Kind)
 	}
 }
 
@@ -329,11 +263,13 @@ func TestAdapter_GetPlaceholder_OAuth2(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("id-2", "gh", OAuth2Meta{ClientID: "client"}, nil)
 
-	a := newAdapter(store)
-	res, _ := a.GetPlaceholder(context.Background(), "gh")
-	ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-	if ok.Value.Apply.Kind != gen.ApplyKindBearer {
-		t.Errorf("Kind = %v, want bearer", ok.Value.Apply.Kind)
+	a := &adapter{store: store}
+	info, err := a.GetPlaceholder(context.Background(), "gh")
+	if err != nil {
+		t.Fatalf("GetPlaceholder: %v", err)
+	}
+	if info.Apply.Kind != gen.ApplyKindBearer {
+		t.Errorf("Kind = %v, want bearer", info.Apply.Kind)
 	}
 }
 
@@ -345,51 +281,55 @@ func TestAdapter_GetPlaceholder_APIKey_PopulatesLocation(t *testing.T) {
 		APIKeyMeta{Location: ApplySpec{Kind: ApplyQueryParam, Name: "api_key"}}, nil)
 	store.putWithSecrets("i3", "k_scheme",
 		APIKeyMeta{Location: ApplySpec{Kind: ApplyAuthScheme, Scheme: "Token"}}, nil)
-	a := newAdapter(store)
+	a := &adapter{store: store}
 
 	t.Run("header", func(t *testing.T) {
-		res, _ := a.GetPlaceholder(context.Background(), "k_header")
-		ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-		if ok.Value.Apply.Kind != gen.ApplyKindHeader {
-			t.Fatalf("Kind = %v", ok.Value.Apply.Kind)
+		info, err := a.GetPlaceholder(context.Background(), "k_header")
+		if err != nil {
+			t.Fatalf("GetPlaceholder: %v", err)
 		}
-		if !ok.Value.Apply.Name.IsSome || ok.Value.Apply.Name.Value != "X-API-Key" {
-			t.Errorf("Name = %+v", ok.Value.Apply.Name)
+		if info.Apply.Kind != gen.ApplyKindHeader {
+			t.Fatalf("Kind = %v", info.Apply.Kind)
+		}
+		if !info.Apply.Name.Some || info.Apply.Name.Val != "X-API-Key" {
+			t.Errorf("Name = %+v", info.Apply.Name)
 		}
 	})
 	t.Run("query", func(t *testing.T) {
-		res, _ := a.GetPlaceholder(context.Background(), "k_query")
-		ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-		if !ok.Value.Apply.Name.IsSome || ok.Value.Apply.Name.Value != "api_key" {
-			t.Errorf("Name = %+v", ok.Value.Apply.Name)
+		info, err := a.GetPlaceholder(context.Background(), "k_query")
+		if err != nil {
+			t.Fatalf("GetPlaceholder: %v", err)
+		}
+		if !info.Apply.Name.Some || info.Apply.Name.Val != "api_key" {
+			t.Errorf("Name = %+v", info.Apply.Name)
 		}
 	})
 	t.Run("auth-scheme", func(t *testing.T) {
-		res, _ := a.GetPlaceholder(context.Background(), "k_scheme")
-		ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-		if !ok.Value.Apply.Scheme.IsSome || ok.Value.Apply.Scheme.Value != "Token" {
-			t.Errorf("Scheme = %+v", ok.Value.Apply.Scheme)
+		info, err := a.GetPlaceholder(context.Background(), "k_scheme")
+		if err != nil {
+			t.Fatalf("GetPlaceholder: %v", err)
+		}
+		if !info.Apply.Scheme.Some || info.Apply.Scheme.Val != "Token" {
+			t.Errorf("Scheme = %+v", info.Apply.Scheme)
 		}
 	})
 }
 
 func TestAdapter_GetPlaceholder_NotConfigured(t *testing.T) {
-	a := newAdapter(&fakeStore{})
-	res, _ := a.GetPlaceholder(context.Background(), "missing")
-	errRes := res.(gen.ResultPlaceholderInfoCredentialErrorErr)
-	if _, ok := errRes.Value.(gen.CredentialErrorNotConfigured); !ok {
-		t.Errorf("got %T, want NotConfigured", errRes.Value)
+	a := &adapter{store: &fakeStore{}}
+	_, err := a.GetPlaceholder(context.Background(), "missing")
+	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
+		t.Errorf("got %T, want NotConfigured", err)
 	}
 }
 
 func TestAdapter_GetPlaceholder_StorageError(t *testing.T) {
 	store := &fakeStore{getErr: errors.New("disk full")}
-	a := newAdapter(store)
-	res, _ := a.GetPlaceholder(context.Background(), "x")
-	errRes := res.(gen.ResultPlaceholderInfoCredentialErrorErr)
-	storage, ok := errRes.Value.(gen.CredentialErrorStorageError)
+	a := &adapter{store: store}
+	_, err := a.GetPlaceholder(context.Background(), "x")
+	storage, ok := err.(gen.CredentialErrorStorageError)
 	if !ok {
-		t.Fatalf("got %T, want StorageError", errRes.Value)
+		t.Fatalf("got %T, want StorageError", err)
 	}
 	if storage.Value != "disk full" {
 		t.Errorf("message = %q", storage.Value)
@@ -409,12 +349,11 @@ func TestAdapter_GetPlaceholder_TypeMismatch(t *testing.T) {
 		t.Run(c.label, func(t *testing.T) {
 			store := &fakeStore{}
 			store.putWithSecrets("i", "x", c.meta, nil)
-			a := newAdapter(store)
-			res, _ := a.GetPlaceholder(context.Background(), "x")
-			errRes := res.(gen.ResultPlaceholderInfoCredentialErrorErr)
-			tm, ok := errRes.Value.(gen.CredentialErrorTypeMismatch)
+			a := &adapter{store: store}
+			_, err := a.GetPlaceholder(context.Background(), "x")
+			tm, ok := err.(gen.CredentialErrorTypeMismatch)
 			if !ok {
-				t.Fatalf("got %T, want TypeMismatch", errRes.Value)
+				t.Fatalf("got %T, want TypeMismatch", err)
 			}
 			if !strings.Contains(tm.Value, c.wantSub) {
 				t.Errorf("message = %q, want substring %q", tm.Value, c.wantSub)
@@ -428,23 +367,29 @@ func TestAdapter_GetPlaceholder_TypeMismatch(t *testing.T) {
 func TestAdapter_GetPlaceholder_EmbedsID(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("stable-id-7", "db", BasicMeta{}, nil)
-	a := newAdapter(store)
-	res, _ := a.GetPlaceholder(context.Background(), "db")
-	ok := res.(gen.ResultPlaceholderInfoCredentialErrorOk)
-	if want := PlaceholderPrefix + "stable-id-7"; ok.Value.Placeholder != want {
-		t.Errorf("placeholder = %q, want %q", ok.Value.Placeholder, want)
+	a := &adapter{store: store}
+	info, err := a.GetPlaceholder(context.Background(), "db")
+	if err != nil {
+		t.Fatalf("GetPlaceholder: %v", err)
+	}
+	if want := PlaceholderPrefix + "stable-id-7"; info.Placeholder != want {
+		t.Errorf("placeholder = %q, want %q", info.Placeholder, want)
 	}
 }
 
 func TestAdapter_GetPlaceholder_StablePerCall(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("i", "db", BasicMeta{}, nil)
-	a := newAdapter(store)
-	res1, _ := a.GetPlaceholder(context.Background(), "db")
-	res2, _ := a.GetPlaceholder(context.Background(), "db")
-	p1 := res1.(gen.ResultPlaceholderInfoCredentialErrorOk).Value.Placeholder
-	p2 := res2.(gen.ResultPlaceholderInfoCredentialErrorOk).Value.Placeholder
-	if p1 != p2 {
+	a := &adapter{store: store}
+	info1, err := a.GetPlaceholder(context.Background(), "db")
+	if err != nil {
+		t.Fatalf("GetPlaceholder: %v", err)
+	}
+	info2, err := a.GetPlaceholder(context.Background(), "db")
+	if err != nil {
+		t.Fatalf("GetPlaceholder: %v", err)
+	}
+	if p1, p2 := info1.Placeholder, info2.Placeholder; p1 != p2 {
 		t.Errorf("placeholders should be stable for repeated calls; got %q vs %q", p1, p2)
 	}
 }
@@ -480,12 +425,14 @@ func TestAdapter_GetRaw_Ok(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("i", "sec", RawMeta{},
 		map[SecretRole][]byte{SecretRoleValue: []byte("the-actual-value")})
-	a := newAdapter(store)
+	a := &adapter{store: store}
 
-	res, _ := a.GetRaw(context.Background(), "sec")
-	ok := res.(gen.ResultStringCredentialErrorOk)
-	if ok.Value != "the-actual-value" {
-		t.Errorf("value = %q", ok.Value)
+	value, err := a.GetRaw(context.Background(), "sec")
+	if err != nil {
+		t.Fatalf("GetRaw: %v", err)
+	}
+	if value != "the-actual-value" {
+		t.Errorf("value = %q", value)
 	}
 }
 
@@ -494,13 +441,12 @@ func TestAdapter_GetRaw_TypeMismatch(t *testing.T) {
 	// reading any slot.
 	store := &fakeStore{}
 	store.putWithSecrets("i", "oauth", OAuth2Meta{}, nil)
-	a := newAdapter(store)
+	a := &adapter{store: store}
 
-	res, _ := a.GetRaw(context.Background(), "oauth")
-	errRes := res.(gen.ResultStringCredentialErrorErr)
-	tm, ok := errRes.Value.(gen.CredentialErrorTypeMismatch)
+	_, err := a.GetRaw(context.Background(), "oauth")
+	tm, ok := err.(gen.CredentialErrorTypeMismatch)
 	if !ok {
-		t.Fatalf("got %T, want TypeMismatch", errRes.Value)
+		t.Fatalf("got %T, want TypeMismatch", err)
 	}
 	if !strings.Contains(tm.Value, "oauth2") {
 		t.Errorf("message %q should mention the actual kind", tm.Value)
@@ -508,11 +454,10 @@ func TestAdapter_GetRaw_TypeMismatch(t *testing.T) {
 }
 
 func TestAdapter_GetRaw_NotConfigured_NoEntry(t *testing.T) {
-	a := newAdapter(&fakeStore{})
-	res, _ := a.GetRaw(context.Background(), "missing")
-	errRes := res.(gen.ResultStringCredentialErrorErr)
-	if _, ok := errRes.Value.(gen.CredentialErrorNotConfigured); !ok {
-		t.Errorf("got %T, want NotConfigured", errRes.Value)
+	a := &adapter{store: &fakeStore{}}
+	_, err := a.GetRaw(context.Background(), "missing")
+	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
+		t.Errorf("got %T, want NotConfigured", err)
 	}
 }
 
@@ -524,12 +469,11 @@ func TestAdapter_GetRaw_NotConfigured_EntryButSecretEmpty(t *testing.T) {
 	// the same: no usable secret.
 	store := &fakeStore{}
 	store.putWithSecrets("i", "sec", RawMeta{}, nil) // no secrets
-	a := newAdapter(store)
+	a := &adapter{store: store}
 
-	res, _ := a.GetRaw(context.Background(), "sec")
-	errRes := res.(gen.ResultStringCredentialErrorErr)
-	if _, ok := errRes.Value.(gen.CredentialErrorNotConfigured); !ok {
-		t.Errorf("got %T, want NotConfigured", errRes.Value)
+	_, err := a.GetRaw(context.Background(), "sec")
+	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
+		t.Errorf("got %T, want NotConfigured", err)
 	}
 }
 
@@ -545,16 +489,19 @@ func TestAdapter_ScopedByStore(t *testing.T) {
 	jsonStore := &fakeStore{}
 	jsonStore.putWithSecrets("j", "k", BasicMeta{Username: "json-user"}, nil)
 
-	yaml := newAdapter(yamlStore)
-	json := newAdapter(jsonStore)
+	yaml := &adapter{store: yamlStore}
+	json := &adapter{store: jsonStore}
 
-	res1, _ := yaml.GetPlaceholder(context.Background(), "k")
-	res2, _ := json.GetPlaceholder(context.Background(), "k")
-
-	ok1 := res1.(gen.ResultPlaceholderInfoCredentialErrorOk)
-	ok2 := res2.(gen.ResultPlaceholderInfoCredentialErrorOk)
-	if ok1.Value.Placeholder == ok2.Value.Placeholder {
-		t.Errorf("placeholders shouldn't match across stores: %q", ok1.Value.Placeholder)
+	info1, err := yaml.GetPlaceholder(context.Background(), "k")
+	if err != nil {
+		t.Fatalf("GetPlaceholder (yaml): %v", err)
+	}
+	info2, err := json.GetPlaceholder(context.Background(), "k")
+	if err != nil {
+		t.Fatalf("GetPlaceholder (json): %v", err)
+	}
+	if info1.Placeholder == info2.Placeholder {
+		t.Errorf("placeholders shouldn't match across stores: %q", info1.Placeholder)
 	}
 }
 

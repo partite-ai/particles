@@ -5,13 +5,13 @@ import (
 	"os"
 	"testing"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/mpoindexter/gotime/wasi"
 
 	"github.com/partite-ai/particles/internal/osmount"
 )
 
 // TestReadOnlyFS_BlocksWrites verifies the wrapper enforces read-only
-// over a fully-writable backing FS (os.Root) — the case preopens.
+// over a fully-writable backing FS (os.Root) — the case wasi.
 // ImmutableFS does NOT cover.
 func TestReadOnlyFS_BlocksWrites(t *testing.T) {
 	dir := t.TempDir()
@@ -28,7 +28,7 @@ func TestReadOnlyFS_BlocksWrites(t *testing.T) {
 	// Sanity: the backing dir really is writable, so it's the wrapper —
 	// not the backing store — that enforces read-only below.
 	if wroot, _ := writable.Open("."); wroot != nil {
-		if _, ok := wroot.(preopens.MkdirAter); !ok {
+		if _, ok := wroot.(wasi.MkdirAter); !ok {
 			t.Fatal("expected osmount dir to be writable (MkdirAter)")
 		}
 		_ = wroot.Close()
@@ -38,18 +38,18 @@ func TestReadOnlyFS_BlocksWrites(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open .: %v", err)
 	}
-	oa, ok := root.(preopens.OpenAter)
+	oa, ok := root.(wasi.OpenAter)
 	if !ok {
 		t.Fatal("root is not OpenAter")
 	}
 
 	// No mutating capability is exposed on the directory.
 	for name, exposed := range map[string]bool{
-		"MkdirAter":   asserts[preopens.MkdirAter](root),
-		"UnlinkAter":  asserts[preopens.UnlinkAter](root),
-		"RmdirAter":   asserts[preopens.RmdirAter](root),
-		"SymlinkAter": asserts[preopens.SymlinkAter](root),
-		"ChtimesAter": asserts[preopens.ChtimesAter](root),
+		"MkdirAter":   asserts[wasi.MkdirAter](root),
+		"UnlinkAter":  asserts[wasi.UnlinkAter](root),
+		"RmdirAter":   asserts[wasi.RmdirAter](root),
+		"SymlinkAter": asserts[wasi.SymlinkAter](root),
+		"ChtimesAter": asserts[wasi.ChtimesAter](root),
 	} {
 		if exposed {
 			t.Errorf("read-only dir must not implement %s", name)

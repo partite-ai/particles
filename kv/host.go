@@ -3,118 +3,84 @@ package kv
 import (
 	"context"
 	"errors"
-	"fmt"
 
-	"github.com/partite-ai/wacogo"
-	"github.com/partite-ai/wacogo/host"
+	"github.com/mpoindexter/gotime"
+	"github.com/mpoindexter/gotime/component"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/kv"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/kv"
 )
 
-// Manager produces wacogo host instances satisfying
-// `import particle:host/kv@0.1.0`. The Manager owns the
-// host.Component template; per-particle [Store] views are passed
-// in to [Manager.NewInstance] so the same template can serve
-// every particle the host hosts.
-//
-// Lifecycle: build with [NewManager], use across particles, [Close]
-// when done. Closing the wacogo.Engine is also sufficient.
-type Manager struct {
-	fac *gen.Factory
+// Host is one particle's kv capability: what its import of
+// `particle:host/kv@0.1.0` reaches. Make one per particle with
+// [NewHost], and serve it to the particle's store through [Define].
+type Host struct {
+	impl *adapter
 }
 
-// ManagerConfig is the input to [NewManager].
-type ManagerConfig struct {
-	// Engine is the wacogo runtime the host instance is built
-	// against. Required.
-	Engine *wacogo.Engine
-}
-
-// NewManager creates a Manager and pre-builds the underlying
-// host.Component template.
-func NewManager(ctx context.Context, cfg ManagerConfig) (*Manager, error) {
-	if cfg.Engine == nil {
-		return nil, errors.New("kv: NewManager: Engine is required")
-	}
-	fac, err := gen.NewFactory(ctx, cfg.Engine)
-	if err != nil {
-		return nil, fmt.Errorf("kv: build factory: %w", err)
-	}
-	return &Manager{fac: fac}, nil
-}
-
-// Close releases the host.Component template. Existing instances
-// remain callable until each is individually closed; closing the
-// wacogo.Engine cascades and closes everything.
-func (m *Manager) Close(ctx context.Context) error { return m.fac.Close(ctx) }
-
-// NewInstance produces a host instance backed by the supplied
-// (particle-scoped) Store. Pass `inst.Core()` to
-// `wacogo.WithInstanceImport(...)`. Additional `opts` are
-// forwarded to wacogo's Instantiate — the runtime uses this to
-// attach a host.CallListener for CPU metering.
-func (m *Manager) NewInstance(ctx context.Context, store Store, opts ...host.InstantiateOption) (*host.ComponentInstance, error) {
+// NewHost returns the kv capability backed by store, a particle-scoped
+// view (see the backends' Scoped helpers).
+func NewHost(store Store) (*Host, error) {
 	if store == nil {
-		return nil, errors.New("kv: NewInstance: store is required")
+		return nil, errors.New("kv: NewHost: store is required")
 	}
-	inst, err := m.fac.NewInstance(ctx, newAdapter(store), nil, opts...)
-	if err != nil {
-		return nil, fmt.Errorf("kv: instantiate: %w", err)
-	}
-	return inst, nil
+	return &Host{impl: &adapter{store: store}}, nil
+}
+
+// Define defines `particle:host/kv@0.1.0` in l. get returns the Host of
+// the store a call comes from.
+func Define(l *component.Linker, get func(*gotime.Store) *Host) error {
+	return gen.Define(l, func(s *gotime.Store) gen.Impl { return get(s).impl })
 }
 
 // -----------------------------------------------------------------------------
 // adapter
 // -----------------------------------------------------------------------------
 
+// adapter implements the generated kv interface over a Store. Store
+// failures become kv-error cases, which the guest sees as the call's
+// error result.
 type adapter struct {
 	store Store
 }
 
-var _ gen.Kv = (*adapter)(nil)
+var _ gen.Impl = (*adapter)(nil)
 
-func newAdapter(store Store) *adapter {
-	return &adapter{store: store}
-}
-
-func (a *adapter) Get(ctx context.Context, key string) (gen.ResultOptionStringKvError, error) {
+func (a *adapter) Get(ctx context.Context, key string) (component.Option[string], error) {
 	value, found, err := a.store.Get(ctx, key)
 	if err != nil {
-		return gen.ResultOptionStringKvErrorErr{Value: liftError(err)}, nil
+		return component.None[string](), liftError(err)
 	}
 	if !found {
-		return gen.ResultOptionStringKvErrorOk{Value: gen.NoneString()}, nil
+		return component.None[string](), nil
 	}
-	return gen.ResultOptionStringKvErrorOk{Value: gen.SomeString(value)}, nil
+	return component.Some(value), nil
 }
 
-func (a *adapter) Set(ctx context.Context, key, value string) (gen.Result_KvError, error) {
+func (a *adapter) Set(ctx context.Context, key, value string) error {
 	if err := a.store.Set(ctx, key, value); err != nil {
-		return gen.Result_KvErrorErr{Value: liftError(err)}, nil
+		return liftError(err)
 	}
-	return gen.Result_KvErrorOk{}, nil
+	return nil
 }
 
-func (a *adapter) Delete(ctx context.Context, key string) (gen.Result_KvError, error) {
+func (a *adapter) Delete(ctx context.Context, key string) error {
 	if err := a.store.Delete(ctx, key); err != nil {
-		return gen.Result_KvErrorErr{Value: liftError(err)}, nil
+		return liftError(err)
 	}
-	return gen.Result_KvErrorOk{}, nil
+	return nil
 }
 
-func (a *adapter) List(ctx context.Context, prefix string) (gen.ResultListStringKvError, error) {
+func (a *adapter) List(ctx context.Context, prefix string) ([]string, error) {
 	keys, err := a.store.List(ctx, prefix)
 	if err != nil {
-		return gen.ResultListStringKvErrorErr{Value: liftError(err)}, nil
+		return nil, liftError(err)
 	}
 	if keys == nil {
-		// gen marshalling tolerates nil slices, but emit an
-		// empty slice for predictability — particles always
-		// see `[]`, never the JS quirk of `undefined`.
+		// Emit an empty list rather than relying on nil's encoding,
+		// so particles always see `[]`.
 		keys = []string{}
 	}
-	return gen.ResultListStringKvErrorOk{Value: keys}, nil
+	return keys, nil
 }
 
 // liftError maps a Store error to a kv-error variant case.

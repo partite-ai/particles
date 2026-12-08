@@ -7,8 +7,6 @@ import (
 	"testing"
 	"time"
 
-	"github.com/partite-ai/wacogo/host"
-
 	"github.com/partite-ai/particles/internal/hostmeter"
 )
 
@@ -126,22 +124,22 @@ func TestLimiter_Stop_AfterTrip_Idempotent(t *testing.T) {
 	_ = l.Stop() // must not panic
 }
 
-// hostmeter.Listener looks up the limiter via context and runs
+// hostmeter.Observer looks up the limiter via context and runs
 // Pause/Resume around the host-call body. This test wires a
 // real limiter into a ctx and asserts the meter contract: time
 // spent inside a faked "host call" doesn't count.
-func TestHostmeterListener_PausesAndResumes(t *testing.T) {
+func TestHostmeterObserver_PausesAndResumes(t *testing.T) {
 	l := newLimiter(time.Hour)
 	ctx := l.Start(context.Background())
 	ctx = hostmeter.WithMeter(ctx, l)
 	defer l.Stop()
 
-	listener := hostmeter.Listener{}
+	observer := hostmeter.Observer{}
 
 	time.Sleep(10 * time.Millisecond)
 	func() {
-		listener.BeforeCall(ctx, nil, host.CallKindFunction, "fake", nil)
-		defer listener.AfterCall(ctx, nil, host.CallKindFunction, "fake", nil, nil)
+		observer.EnterHost(ctx)
+		defer observer.ExitHost(ctx)
 		time.Sleep(50 * time.Millisecond)
 	}()
 	time.Sleep(10 * time.Millisecond)
@@ -152,13 +150,13 @@ func TestHostmeterListener_PausesAndResumes(t *testing.T) {
 	}
 }
 
-// hostmeter.Listener with no meter attached is a cheap no-op:
+// hostmeter.Observer with no meter attached is a cheap no-op:
 // a single ctx.Value lookup that returns nil. We verify it
 // doesn't crash; the no-overhead claim is covered by inspection.
-func TestHostmeterListener_NoMeter_NoOp(t *testing.T) {
-	listener := hostmeter.Listener{}
-	listener.BeforeCall(context.Background(), nil, host.CallKindFunction, "fake", nil)
-	listener.AfterCall(context.Background(), nil, host.CallKindFunction, "fake", nil, nil)
+func TestHostmeterObserver_NoMeter_NoOp(t *testing.T) {
+	observer := hostmeter.Observer{}
+	observer.EnterHost(context.Background())
+	observer.ExitHost(context.Background())
 }
 
 // Pause/Resume from multiple goroutines must not race. Builds a

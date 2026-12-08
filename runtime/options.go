@@ -128,22 +128,11 @@ type callConfig struct {
 // cancelling its context, and the call surfaces as a
 // [*BudgetExceededError].
 //
-// Enforcement comes in two modes:
-//
-//   - Cooperative (default): the cancellation only takes effect
-//     at the next host-call boundary. A particle stuck in
-//     pure-wasm work — a tight loop that never yields to the
-//     host — won't be interrupted. In practice particles call
-//     out constantly (every fetch, every kv op), so this is
-//     enough for the typical "runaway handler" case.
-//   - Hard: wazero halts the wasm mid-instruction. Requires the
-//     engine to be built with
-//     [NewWasmConfig](WasmOptions{CloseOnContextDone: true}).
-//     wazero applies per-instruction overhead to every running
-//     wasm when this flag is set, so it's opt-in. Interrupting
-//     mid-instruction also closes the underlying wasm
-//     instance: the *Particle handle becomes terminal and the
-//     caller must instantiate a fresh one to retry.
+// Interruption is prompt even for a particle stuck in pure-wasm
+// work: the wasm traps at its next function call or loop
+// iteration. A trap leaves the instance unusable, so the
+// *Particle handle becomes terminal and the caller must
+// instantiate a fresh one to retry.
 //
 // Time spent inside host calls (the kv get, the HTTP fetch,
 // the OAuth refresh, the OS keychain unseal) is NOT charged
