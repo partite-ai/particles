@@ -58,7 +58,7 @@ export default {
 	defer c.Close(ctx)
 
 	src := fstest.MapFS{"bundle.mjs": &fstest.MapFile{Data: bundleJS}}
-	_, err = c.ExtractManifest(ctx, runtime.RuntimeJS, src)
+	_, err = c.ExtractManifest(ctx, runtime.RuntimeSpec(runtime.RuntimeJS), src)
 	if err == nil {
 		t.Fatal("expected ExtractManifest to fail with introspect-mode trap")
 	}
@@ -103,7 +103,7 @@ particle = Particle(
 	defer c.Close(ctx)
 
 	src := fstest.MapFS{"bundle.py": &fstest.MapFile{Data: bundlePy}}
-	_, err = c.ExtractManifest(ctx, runtime.RuntimePython, src)
+	_, err = c.ExtractManifest(ctx, runtime.RuntimeSpec(runtime.RuntimePython), src)
 	if err == nil {
 		t.Fatal("expected ExtractManifest to fail with introspect-mode trap")
 	}
@@ -142,7 +142,7 @@ func TestExtractManifest_WellBehavedParticle_Succeeds(t *testing.T) {
 	defer c.Close(ctx)
 
 	src := fstest.MapFS{"bundle.mjs": &fstest.MapFile{Data: bundleJS}}
-	mf, err := c.ExtractManifest(ctx, runtime.RuntimeJS, src)
+	mf, err := c.ExtractManifest(ctx, runtime.RuntimeSpec(runtime.RuntimeJS), src)
 	if err != nil {
 		t.Fatalf("ExtractManifest: %v", err)
 	}

@@ -25,13 +25,15 @@ import (
 
 // The Python engine is not one component but the modules a particle's
 // native libraries link with — the runtime's main module, libpython,
-// libc and the rest — listed in engine.json. particle-link links
-// them with a particle's libraries into a component whose every module
-// is an import named by its content (sha256-x<hex>): the wiring. The
-// runtime compiles each module once, whichever particles use it, and
-// defines it on its linker; a particle's wiring is all that is its own.
+// libc and the rest — listed in engine.json, in a Python runtime
+// build's engine/ directory. particle-link links them with a
+// particle's libraries into a component whose every module is an
+// import named by its content (sha256-x<hex>): the wiring. The runtime
+// compiles each module once, whichever particles and builds use it,
+// and defines it on its linker; a particle's wiring is all that is its
+// own.
 const (
-	embeddedPythonEnginePath = "embed/python-engine"
+	pythonEngineDir          = "engine"
 	embeddedParticleLinkPath = "embed/particle-link.wasm.zst"
 
 	// librariesPath is where a Python particle's native libraries are
@@ -44,17 +46,16 @@ const (
 	sitePackagesPath = "_deps/site-packages"
 )
 
-// pythonEngine links Python particles with the engine, and keeps what
-// it linked: the modules it defined on the runtime's linker, and each
-// particle's wiring, by what it was linked from.
+// pythonEngine links Python particles with the engine of a Python
+// runtime build, and keeps what it linked: the modules it defined on
+// the runtime's linker, and each particle's wiring, by what it was
+// linked from. One serves every Python build.
 type pythonEngine struct {
 	engine   *watigo.Engine
 	cacheDir string
 
-	loadOnce sync.Once
-	id       []byte // a hash of the embedded engine
-	fs       fs.FS  // the engine, decompressed, and an empty manifest
-	err      error
+	buildsMu sync.Mutex
+	builds   map[string]*pythonBuild // by RuntimeBuild.key
 
 	tool     *embedzstd.LazyComponent // particle-link
 	toolOnce sync.Once
@@ -79,37 +80,73 @@ func newPythonEngine(e *watigo.Engine, cacheDir string) *pythonEngine {
 	return &pythonEngine{
 		engine:   e,
 		cacheDir: cacheDir,
+		builds:   map[string]*pythonBuild{},
 		tool:     embedzstd.NewLazyComponent(embeddedParticleLinkPath),
 		defined:  map[string]bool{},
 		linked:   map[string]*linkedWiring{},
 	}
 }
 
+// pythonBuild is a Python runtime build's engine, standard library and
+// bootstrap, read from its files on first use.
+type pythonBuild struct {
+	build RuntimeBuild
+	src   fs.FS // the build's files
+
+	loadOnce sync.Once
+	id       []byte // a hash of the engine
+	fs       fs.FS  // the engine, decompressed, and an empty manifest
+	err      error
+
+	filesOnce sync.Once
+	stdlib    fs.FS
+	bootstrap fs.FS
+	filesErr  error
+}
+
+// build returns the Python build of lb.
+func (p *pythonEngine) build(lb *loadedBuild) *pythonBuild {
+	p.buildsMu.Lock()
+	defer p.buildsMu.Unlock()
+	pb := p.builds[lb.build.key()]
+	if pb == nil {
+		pb = &pythonBuild{build: lb.build, src: lb.fs}
+		p.builds[lb.build.key()] = pb
+	}
+	return pb
+}
+
+// stdlibMountPath is where the guest sees the build's standard library,
+// as PYTHONHOME=/usr/local implies.
+func (pb *pythonBuild) stdlibMountPath() string {
+	return pythonStdlibMountPath(pb.build.Version)
+}
+
 // noLibraries is the manifest of a particle without native libraries.
 const noLibraries = "no-libraries.json"
 
-// load hashes the embedded engine and decompresses it into memory, once.
-func (p *pythonEngine) load() error {
-	p.loadOnce.Do(func() {
-		entries, err := fs.ReadDir(embeddedRuntime, embeddedPythonEnginePath)
+// load hashes the build's engine and decompresses it into memory, once.
+func (pb *pythonBuild) load() error {
+	pb.loadOnce.Do(func() {
+		entries, err := fs.ReadDir(pb.src, pythonEngineDir)
 		if err != nil {
-			p.err = err
+			pb.err = err
 			return
 		}
 		h := sha256.New()
 		files := memfs.FS{noLibraries: {Data: []byte(`{"libraries": []}` + "\n")}}
 		for _, e := range entries {
-			name := path.Join(embeddedPythonEnginePath, e.Name())
-			b, err := embeddedRuntime.ReadFile(name)
+			name := path.Join(pythonEngineDir, e.Name())
+			b, err := fs.ReadFile(pb.src, name)
 			if err != nil {
-				p.err = err
+				pb.err = err
 				return
 			}
 			fmt.Fprintf(h, "%s %d\n", e.Name(), len(b))
 			h.Write(b)
 			if base, ok := strings.CutSuffix(e.Name(), ".zst"); ok {
-				if b, err = embedzstd.Read(embeddedRuntime, name); err != nil {
-					p.err = err
+				if b, err = embedzstd.Read(pb.src, name); err != nil {
+					pb.err = err
 					return
 				}
 				files[base] = &memfs.File{Data: b}
@@ -117,9 +154,20 @@ func (p *pythonEngine) load() error {
 				files[e.Name()] = &memfs.File{Data: b}
 			}
 		}
-		p.id, p.fs = h.Sum(nil), files
+		pb.id, pb.fs = h.Sum(nil), files
 	})
-	return p.err
+	return pb.err
+}
+
+// files returns the build's standard library and bootstrap, once.
+func (pb *pythonBuild) files() (stdlib, bootstrap fs.FS, err error) {
+	pb.filesOnce.Do(func() {
+		if pb.stdlib, pb.filesErr = openZip(pb.src, pythonStdlibFile); pb.filesErr != nil {
+			return
+		}
+		pb.bootstrap, pb.filesErr = openZip(pb.src, pythonBootstrapFile)
+	})
+	return pb.stdlib, pb.bootstrap, pb.filesErr
 }
 
 // instancePre returns the Python engine linked with particleFS's native
@@ -127,15 +175,15 @@ func (p *pythonEngine) load() error {
 // share it. Linking runs particle-link, which takes a second or so; with
 // a cache directory, it happens once per set of libraries, not once per
 // process.
-func (p *pythonEngine) instancePre(ctx context.Context, linker *component.Linker, particleFS fs.FS) (*component.InstancePre, error) {
-	if err := p.load(); err != nil {
+func (p *pythonEngine) instancePre(ctx context.Context, linker *component.Linker, pb *pythonBuild, particleFS fs.FS) (*component.InstancePre, error) {
+	if err := pb.load(); err != nil {
 		return nil, fmt.Errorf("load the Python engine: %w", err)
 	}
 	manifest, err := fs.ReadFile(particleFS, librariesPath)
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	key := slices.Concat([]byte("python-wiring\x00"), p.id, manifest)
+	key := slices.Concat([]byte("python-wiring\x00"), pb.id, manifest)
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -156,7 +204,7 @@ func (p *pythonEngine) instancePre(ctx context.Context, linker *component.Linker
 		if err != nil {
 			return "", err
 		}
-		if err := p.link(ctx, particleFS, manifest != nil, dir); err != nil {
+		if err := p.link(ctx, pb, particleFS, manifest != nil, dir); err != nil {
 			os.RemoveAll(dir)
 			return "", err
 		}
@@ -245,8 +293,8 @@ func moduleFile(name string) (string, bool) {
 	return "sha256-" + hex + ".wasm", ok && hex != "" && !strings.ContainsAny(hex, "/\\.")
 }
 
-// link runs particle-link link for particleFS into out.
-func (p *pythonEngine) link(ctx context.Context, particleFS fs.FS, hasLibraries bool, out string) error {
+// link runs particle-link link for particleFS, with pb's engine, into out.
+func (p *pythonEngine) link(ctx context.Context, pb *pythonBuild, particleFS fs.FS, hasLibraries bool, out string) error {
 	manifest := "/engine/" + noLibraries
 	if hasLibraries {
 		manifest = "/particle/" + librariesPath
@@ -257,16 +305,16 @@ func (p *pythonEngine) link(ctx context.Context, particleFS fs.FS, hasLibraries 
 	}
 	defer root.Close()
 	return p.run(ctx, []string{"link", "/engine/engine.json", manifest, "/out"}, []wasi.Preopen{
-		{Path: "/engine", FS: wasi.ImmutableFS{FS: p.fs}},
+		{Path: "/engine", FS: wasi.ImmutableFS{FS: pb.fs}},
 		{Path: "/particle", FS: wasi.ImmutableFS{FS: particleFS}},
 		{Path: "/out", FS: wasi.RootFS(root)},
 	})
 }
 
 // prepare runs particle-link prepare on dir, a particle's artifact on
-// disk: see [Runtime.PrepareNativeLibraries].
-func (p *pythonEngine) prepare(ctx context.Context, dir string) error {
-	if err := p.load(); err != nil {
+// disk, for pb's engine: see [Runtime.PrepareNativeLibraries].
+func (p *pythonEngine) prepare(ctx context.Context, pb *pythonBuild, dir string) error {
+	if err := pb.load(); err != nil {
 		return fmt.Errorf("load the Python engine: %w", err)
 	}
 	root, err := os.OpenRoot(dir)
@@ -279,7 +327,7 @@ func (p *pythonEngine) prepare(ctx context.Context, dir string) error {
 		"/work/" + sitePackagesPath, "/particle/" + sitePackagesPath,
 		"/work/" + librariesPath,
 	}, []wasi.Preopen{
-		{Path: "/engine", FS: wasi.ImmutableFS{FS: p.fs}},
+		{Path: "/engine", FS: wasi.ImmutableFS{FS: pb.fs}},
 		{Path: "/work", FS: wasi.RootFS(root)},
 	})
 }
@@ -369,10 +417,18 @@ func (p *pythonEngine) close() error {
 // or the part of it holding _deps/site-packages, on disk. Each library
 // (.so file) there is fixed up in place, and the libraries are listed
 // in _deps/libraries.json, which the runtime links the particle by.
-// It fails if they don't link with the engine. A particle without
+// It fails if they don't link with the engine of build b, a Python
+// runtime build (see [Runtime.ResolveRuntime]). A particle without
 // native libraries needs no preparing.
-func (r *Runtime) PrepareNativeLibraries(ctx context.Context, dir string) error {
-	if err := r.python.prepare(ctx, dir); err != nil {
+func (r *Runtime) PrepareNativeLibraries(ctx context.Context, b RuntimeBuild, dir string) error {
+	if b.Kind != RuntimePython {
+		return fmt.Errorf("runtime: PrepareNativeLibraries: %s is not a Python runtime", b)
+	}
+	lb, err := r.loadBuild(b)
+	if err != nil {
+		return fmt.Errorf("runtime: PrepareNativeLibraries: %w", err)
+	}
+	if err := r.python.prepare(ctx, r.python.build(lb), dir); err != nil {
 		return fmt.Errorf("runtime: PrepareNativeLibraries: %w", err)
 	}
 	return nil

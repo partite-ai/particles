@@ -13,9 +13,9 @@ import (
 // `python-stdlib-zip` Makefile target — so the checks look for
 // `.pyc` files, not source.
 func TestPythonStdlibFS_Opens(t *testing.T) {
-	zfs, err := pythonStdlibFS()
+	zfs, _, err := embeddedPythonBuild(t).files()
 	if err != nil {
-		t.Fatalf("pythonStdlibFS: %v", err)
+		t.Fatalf("python stdlib: %v", err)
 	}
 
 	var count int

@@ -46,3 +46,19 @@ func wasmCacheDir() (string, error) {
 	}
 	return path, nil
 }
+
+// runtimesDir returns where language runtime builds are installed:
+// $PARTICLE_RUNTIMES_DIR, or the platform's user config dir with a
+// particle/runtimes suffix, beside state.db — not in the cache dir,
+// because a particle pinned to an installed runtime can't run without
+// it. "" (only the embedded runtimes) if neither is available.
+func runtimesDir() string {
+	if dir := os.Getenv("PARTICLE_RUNTIMES_DIR"); dir != "" {
+		return dir
+	}
+	dir, err := os.UserConfigDir()
+	if err != nil {
+		return ""
+	}
+	return filepath.Join(dir, "particle", "runtimes")
+}

@@ -38,13 +38,10 @@ func TestPythonRuntime_SmokeBoot(t *testing.T) {
 	defer python.close()
 
 	// Build the wasi preopen FS: stdlib + runtime bootstrap + bundle.
-	stdlibFS, err := pythonStdlibFS()
+	pb := embeddedPythonBuild(t)
+	stdlibFS, bootstrapFS, err := pb.files()
 	if err != nil {
-		t.Fatalf("load python stdlib FS: %v", err)
-	}
-	bootstrapFS, err := pythonBootstrapFS()
-	if err != nil {
-		t.Fatalf("load python bootstrap FS: %v", err)
+		t.Fatalf("load python stdlib and bootstrap: %v", err)
 	}
 	// A minimal real particle: declares one tool that echoes its
 	// input. Exercises the Particle DSL the bootstrap expects.
@@ -86,13 +83,13 @@ particle = Particle(
 		},
 		Stderr: stderr,
 		Preopens: []wasi.Preopen{
-			{Path: "/" + pythonStdlibMountPath, FS: wasi.ImmutableFS{FS: stdlibFS}},
+			{Path: "/" + pb.stdlibMountPath(), FS: wasi.ImmutableFS{FS: stdlibFS}},
 			{Path: "/runtime", FS: wasi.ImmutableFS{FS: bootstrapFS}},
 			{Path: "/particle", FS: wasi.ImmutableFS{FS: bundleFS}},
 		},
 	}
 
-	pre, err := python.instancePre(ctx, linker, bundleFS)
+	pre, err := python.instancePre(ctx, linker, pb, bundleFS)
 	if err != nil {
 		t.Fatalf("link the Python engine: %v", err)
 	}
@@ -244,4 +241,22 @@ particle = Particle(
 func compileForTest(t *testing.T, e *watigo.Engine, wasm []byte) (*component.Component, error) {
 	t.Helper()
 	return compcache.Compile(e, testCacheDir(t), wasm)
+}
+
+// embeddedPythonBuild returns the embedded Python runtime build.
+func embeddedPythonBuild(t *testing.T) *pythonBuild {
+	t.Helper()
+	builds, err := EmbeddedRuntimes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := SelectRuntime(builds, RuntimeSpec(RuntimePython))
+	if err != nil {
+		t.Fatal(err)
+	}
+	fsys, _, err := openRuntimeBuild(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return &pythonBuild{build: b, src: fsys}
 }

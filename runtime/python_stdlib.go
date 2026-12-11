@@ -7,50 +7,36 @@ import (
 	"io/fs"
 )
 
-// embeddedPythonStdlibPath is the go:embed-rooted path to the zip
-// archive of CPython 3.15's `install/lib/python3.15/` directory.
-// Built by the `python-stdlib-zip` Makefile target; the host mounts
-// the zip's contents as a wasi preopen for the python runtime so
-// the runtime sees /usr/local/lib/python3.15/... at startup.
-const embeddedPythonStdlibPath = "embed/python3.15-stdlib.zip"
+// A Python runtime build carries two zips besides its engine:
+const (
+	// pythonStdlibFile is CPython's `install/lib/python<version>/`
+	// directory, built by the `python-stdlib-zip` Makefile target. The
+	// host mounts its contents at /usr/local/lib/python<version> (see
+	// [pythonStdlibMountPath]).
+	pythonStdlibFile = "stdlib.zip"
 
-func pythonStdlibFS() (fs.FS, error) {
-	b, err := embeddedRuntime.ReadFile(embeddedPythonStdlibPath)
-	if err != nil {
-		return nil, fmt.Errorf("read embedded %s: %w", embeddedPythonStdlibPath, err)
-	}
-	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
-	if err != nil {
-		return nil, fmt.Errorf("open embedded python-stdlib zip: %w", err)
-	}
-	return zr, nil
+	// pythonBootstrapFile is the runtime-side Python sources
+	// (bootstrap.py + the particle/ helper package). The host mounts it
+	// at /runtime; the runtime's ensure_python_initialized inserts
+	// /runtime on sys.path before `import bootstrap`.
+	pythonBootstrapFile = "bootstrap.zip"
+)
+
+// pythonStdlibMountPath is the wasi-side directory the host mounts a
+// Python build's stdlib at, for PYTHONHOME=/usr/local.
+func pythonStdlibMountPath(version string) string {
+	return "usr/local/lib/python" + version
 }
 
-// embeddedPythonBootstrapPath is the go:embed-rooted path to the
-// zip of the runtime-side python sources (bootstrap.py + the
-// particle/ helper package). The host mounts this zip at /runtime
-// in the python runtime's wasi preopen; the runtime's
-// ensure_python_initialized inserts /runtime on sys.path before
-// `import bootstrap`.
-const embeddedPythonBootstrapPath = "embed/python-runtime-bootstrap.zip"
-
-// pythonStdlibMountPath is the wasi-side directory the host mounts
-// the stdlib FS at. Kept as a constant so the env var below stays
-// in lock-step with the mount layout in particle.go / the smoke
-// test if either ever changes.
-const pythonStdlibMountPath = "usr/local/lib/python3.15"
-
-// pythonBootstrapFS opens the runtime-side bootstrap zip as an
-// fs.FS rooted at the bootstrap dir's top (bootstrap.py +
-// particle/).
-func pythonBootstrapFS() (fs.FS, error) {
-	b, err := embeddedRuntime.ReadFile(embeddedPythonBootstrapPath)
+// openZip opens the zip name in fsys as an fs.FS, read into memory.
+func openZip(fsys fs.FS, name string) (fs.FS, error) {
+	b, err := fs.ReadFile(fsys, name)
 	if err != nil {
-		return nil, fmt.Errorf("read embedded %s: %w", embeddedPythonBootstrapPath, err)
+		return nil, fmt.Errorf("read %s: %w", name, err)
 	}
 	zr, err := zip.NewReader(bytes.NewReader(b), int64(len(b)))
 	if err != nil {
-		return nil, fmt.Errorf("open embedded python-runtime-bootstrap zip: %w", err)
+		return nil, fmt.Errorf("open %s: %w", name, err)
 	}
 	return zr, nil
 }

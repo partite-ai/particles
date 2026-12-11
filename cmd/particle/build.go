@@ -26,6 +26,7 @@ func newBuildCmd() *cobra.Command {
 		acceptPerms  bool
 		confirmPerms bool
 		component    string
+		runtimeSpec  string
 		verbose      bool
 	)
 	cmd := &cobra.Command{
@@ -43,6 +44,14 @@ doesn't enforce a convention.
 By default the result is registered in the local state DB. Pass
 --pack to write a <name>-<version>.particle archive to CWD instead.
 
+The particle is built with the newest runtime of its language
+available locally: the one built into particle, or a newer one
+installed with ` + "`particle runtime install`" + `. Pass --runtime to pick
+one, as python/3.14. A Python particle with native extensions (built
+for one CPython version) keeps running on the version it was built
+with; any other particle runs on the newest runtime of its language
+the host has.
+
 Pass -v / --verbose to swap the spinner UI for a timestamped log
 line per phase event — useful in CI or when piping output.
 
@@ -52,12 +61,13 @@ fresh install) and walks credential setup for any unconfigured
 authentication method.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, _ []string) error {
-			return runBuild(cmd, pack, dbPath, component, verbose, permissionModeFromFlags(acceptPerms, confirmPerms))
+			return runBuild(cmd, pack, dbPath, component, runtimeSpec, verbose, permissionModeFromFlags(acceptPerms, confirmPerms))
 		},
 	}
 	cmd.Flags().BoolVar(&pack, "pack", false, "Write <name>-<version>.particle to CWD instead of registering")
 	cmd.Flags().StringVar(&dbPath, "db", "", dbFlagUsage())
 	cmd.Flags().StringVar(&component, "component", "", "Package an already-built wasi:p2 component (.wasm) as a particle")
+	cmd.Flags().StringVar(&runtimeSpec, "runtime", "", "Build with this language runtime, as python/3.14 (default: the newest available)")
 	cmd.Flags().BoolVarP(&acceptPerms, "yes", "y", false, "Auto-accept the permission summary (does not skip credential prompts)")
 	cmd.Flags().BoolVar(&confirmPerms, "confirm-permissions", false, "Force the permission prompt even when capabilities match the prior version")
 	cmd.Flags().BoolVarP(&verbose, "verbose", "v", false, "Emit a timestamped log line per phase event instead of the spinner UI")
@@ -65,7 +75,7 @@ authentication method.`,
 	return cmd
 }
 
-func runBuild(cmd *cobra.Command, pack bool, dbPath, component string, verbose bool, permMode importer.PermissionMode) error {
+func runBuild(cmd *cobra.Command, pack bool, dbPath, component, runtimeSpec string, verbose bool, permMode importer.PermissionMode) error {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return fmt.Errorf("getwd: %w", err)
@@ -78,10 +88,12 @@ func runBuild(cmd *cobra.Command, pack bool, dbPath, component string, verbose b
 	}
 
 	res, err := build.Build(cmd.Context(), build.Options{
-		Source:    os.DirFS(cwd),
-		Component: component,
-		Reporter:  newBuildReporter(cmd.ErrOrStderr(), verbose),
-		CacheDir:  cacheDir,
+		Source:      os.DirFS(cwd),
+		Component:   component,
+		Runtime:     runtimeSpec,
+		Reporter:    newBuildReporter(cmd.ErrOrStderr(), verbose),
+		CacheDir:    cacheDir,
+		RuntimesDir: runtimesDir(),
 	})
 	if err != nil {
 		printLogs(cmd.ErrOrStderr(), errLogs(err))

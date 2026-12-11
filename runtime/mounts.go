@@ -8,18 +8,6 @@ import (
 	"github.com/partite-ai/watigo/wasi"
 )
 
-// builtinGuestPaths returns the absolute guest paths the runtime serves
-// itself through the catch-all "/" preopen. A user mount may not
-// overlap any of them. The particle artifact is always present at
-// /particle; Python adds the CPython stdlib and the runtime bootstrap.
-func builtinGuestPaths(rt RuntimeKind) []string {
-	paths := []string{"/particle"}
-	if rt == RuntimePython {
-		paths = append(paths, "/"+pythonStdlibMountPath, "/runtime")
-	}
-	return paths
-}
-
 // pathsOverlap reports whether two absolute paths name the same node or
 // one is an ancestor of the other — i.e. preopening one would shadow
 // part of the other's subtree.

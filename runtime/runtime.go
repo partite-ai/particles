@@ -48,10 +48,11 @@ type HTTPDoer = wasi.HTTPDoer
 //go:embed all:embed
 var embeddedRuntime embed.FS
 
-// Embedded paths point at zstd-compressed .wasm.zst artifacts —
-// tools/embedcompress writes them, internal/embedzstd reads them.
-// Compression cuts the binary's wasm footprint by ~60%.
-const embeddedJSRuntimePath = "embed/particle-js-runtime.wasm.zst"
+// jsRuntimeFile is the JS runtime's component in a JS runtime build: a
+// zstd-compressed .wasm.zst — tools/embedcompress writes it,
+// internal/embedzstd reads it. Compression cuts the binary's wasm
+// footprint by ~60%.
+const jsRuntimeFile = "runtime.wasm.zst"
 
 // Config configures a [Runtime] — the shared, process-wide host
 // state. Per-particle wiring (Stores, HTTP client, log sink) is
@@ -74,6 +75,12 @@ type Config struct {
 	// credStore argument to [Runtime.NewParticle].
 	Credentials *credentials.Manager
 
+	// RuntimesDir is where runtime builds are installed (see
+	// [Installer]). A particle runs on the newest build of its runtime
+	// found there or embedded in the binary. Empty uses only the
+	// embedded runtimes.
+	RuntimesDir string
+
 	// MemoryLimit caps the linear memory each particle may use, in
 	// bytes, across all of its memories. Zero is watigo's default,
 	// watigo.DefaultMemoryBytes (4 GiB). A particle that would grow
@@ -95,24 +102,67 @@ type Config struct {
 type Runtime struct {
 	cfg    Config
 	linker *component.Linker
-	js     image
 	python *pythonEngine
+
+	mu     sync.Mutex
+	closed bool
+	builds map[string]*loadedBuild // runtime builds opened, by RuntimeBuild.key
+	js     map[string]*image       // JS runtimes, by RuntimeBuild.key
+}
+
+// loadedBuild is a runtime build's files, open while the Runtime is.
+type loadedBuild struct {
+	build RuntimeBuild
+	fs    fs.FS
+	close func() error
+}
+
+// loadBuild opens b's files, once per Runtime.
+func (r *Runtime) loadBuild(b RuntimeBuild) (*loadedBuild, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, errors.New("runtime: closed")
+	}
+	if lb := r.builds[b.key()]; lb != nil {
+		return lb, nil
+	}
+	fsys, closer, err := openRuntimeBuild(b)
+	if err != nil {
+		return nil, err
+	}
+	lb := &loadedBuild{build: b, fs: fsys, close: closer}
+	r.builds[b.key()] = lb
+	return lb, nil
 }
 
 // image is a language runtime: its component, compiled and resolved
 // against the runtime's linker on first use.
 type image struct {
+	fs   fs.FS // the runtime build
 	comp *embedzstd.LazyComponent
 	once sync.Once
 	pre  *component.InstancePre
 	err  error
 }
 
+// jsImage returns the JS runtime of build lb.
+func (r *Runtime) jsImage(lb *loadedBuild) *image {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	img := r.js[lb.build.key()]
+	if img == nil {
+		img = &image{fs: lb.fs, comp: embedzstd.NewLazyComponent(jsRuntimeFile)}
+		r.js[lb.build.key()] = img
+	}
+	return img
+}
+
 // instancePre returns the image ready to instantiate, compiling it on
 // the first call.
 func (r *Runtime) instancePre(img *image) (*component.InstancePre, error) {
 	img.once.Do(func() {
-		comp, err := img.comp.Get(embeddedRuntime, r.cfg.Engine, r.cfg.CacheDir)
+		comp, err := img.comp.Get(img.fs, r.cfg.Engine, r.cfg.CacheDir)
 		if err != nil {
 			img.err = err
 			return
@@ -122,29 +172,40 @@ func (r *Runtime) instancePre(img *image) (*component.InstancePre, error) {
 	return img.pre, img.err
 }
 
-// preloadedInstancePre returns the shared language runtime for rt,
+// preloadedInstancePre returns the shared language runtime spec names,
 // ready to instantiate a particle in particleFS: for Python, the engine
-// linked with the particle's native libraries. Returns nil for
-// RuntimeWasm, whose particles bring their own component (see
-// [Runtime.loadWasmComponent]).
-func (r *Runtime) preloadedInstancePre(ctx context.Context, rt RuntimeKind, particleFS fs.FS) (*component.InstancePre, error) {
-	switch rt {
-	case RuntimeJS:
-		pre, err := r.instancePre(&r.js)
-		if err != nil {
-			return nil, fmt.Errorf("runtime: load JS runtime wasm — run `go generate ./runtime/` (or `make runtime-embed`) to build it: %w", err)
-		}
-		return pre, nil
-	case RuntimePython:
-		pre, err := r.python.instancePre(ctx, r.linker, particleFS)
-		if err != nil {
-			return nil, fmt.Errorf("runtime: load the Python runtime: %w", err)
-		}
-		return pre, nil
+// linked with the particle's native libraries. It returns the build it
+// chose too. Returns a nil InstancePre for RuntimeWasm, whose particles
+// bring their own component (see [Runtime.loadWasmComponent]).
+func (r *Runtime) preloadedInstancePre(ctx context.Context, spec RuntimeSpec, particleFS fs.FS) (*component.InstancePre, *loadedBuild, error) {
+	switch spec.Kind() {
 	case RuntimeWasm:
-		return nil, nil // not preloaded — loadWasmComponent handles this kind
+		return nil, nil, nil // not preloaded — loadWasmComponent handles this kind
+	case RuntimeJS, RuntimePython:
 	default:
-		return nil, fmt.Errorf("runtime: unknown runtime kind %q", rt)
+		return nil, nil, fmt.Errorf("runtime: unknown runtime kind %q", spec.Kind())
+	}
+	b, err := r.ResolveRuntime(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	lb, err := r.loadBuild(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch spec.Kind() {
+	case RuntimeJS:
+		pre, err := r.instancePre(r.jsImage(lb))
+		if err != nil {
+			return nil, nil, fmt.Errorf("runtime: load the JS runtime (%s): %w", b, err)
+		}
+		return pre, lb, nil
+	default:
+		pre, err := r.python.instancePre(ctx, r.linker, r.python.build(lb), particleFS)
+		if err != nil {
+			return nil, nil, fmt.Errorf("runtime: load the Python runtime (%s): %w", b, err)
+		}
+		return pre, lb, nil
 	}
 }
 
@@ -188,8 +249,9 @@ func New(cfg Config) (*Runtime, error) {
 	return &Runtime{
 		cfg:    cfg,
 		linker: linker,
-		js:     image{comp: embedzstd.NewLazyComponent(embeddedJSRuntimePath)},
 		python: newPythonEngine(cfg.Engine, cfg.CacheDir),
+		builds: map[string]*loadedBuild{},
+		js:     map[string]*image{},
 	}, nil
 }
 
@@ -197,12 +259,23 @@ func New(cfg Config) (*Runtime, error) {
 // Particles already made keep working until each is closed.
 func (r *Runtime) Close() error {
 	var errs []error
-	img := &r.js
-	img.once.Do(func() { img.err = errors.New("runtime: closed") })
-	if img.pre != nil {
-		errs = append(errs, img.pre.Close())
+	r.mu.Lock()
+	r.closed = true
+	for _, img := range r.js {
+		img.once.Do(func() { img.err = errors.New("runtime: closed") })
+		if img.pre != nil {
+			errs = append(errs, img.pre.Close())
+		}
+		errs = append(errs, img.comp.Close())
 	}
-	errs = append(errs, img.comp.Close(), r.python.close(), r.linker.Close())
+	r.js = nil
+	builds := r.builds
+	r.builds = nil
+	r.mu.Unlock()
+	errs = append(errs, r.python.close(), r.linker.Close())
+	for _, lb := range builds {
+		errs = append(errs, lb.close())
+	}
 	return errors.Join(errs...)
 }
 

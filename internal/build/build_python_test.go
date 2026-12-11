@@ -10,6 +10,7 @@ import (
 
 	"github.com/partite-ai/particles/internal/build"
 	"github.com/partite-ai/particles/internal/testcache"
+	"github.com/partite-ai/particles/runtime"
 )
 
 // End-to-end Python build: a Particlefile.py with no third-party
@@ -89,6 +90,37 @@ particle = Particle(
 	if _, err := fs.Stat(res.Particle, "Particle.lock"); err == nil {
 		t.Error("Particle.lock present despite zero deps")
 	}
+
+	// Asked for a version, the build pins it.
+	res, err = build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true, Runtime: "python/" + embeddedPythonVersion(t)})
+	if err != nil {
+		t.Fatalf("Build with --runtime: %v", err)
+	}
+	mfBytes, _ = fs.ReadFile(res.Particle, "manifest.json")
+	json.Unmarshal(mfBytes, &mf)
+	if want := "python/" + embeddedPythonVersion(t); mf.Runtime != want {
+		t.Errorf("with --runtime, manifest.runtime = %q, want %q", mf.Runtime, want)
+	}
+
+	// A runtime that isn't there, or for another language, fails.
+	for _, rt := range []string{"python/3.1", "js"} {
+		if _, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true, Runtime: rt}); err == nil {
+			t.Errorf("Build with runtime %s succeeded", rt)
+		}
+	}
+}
+
+func embeddedPythonVersion(t *testing.T) string {
+	t.Helper()
+	builds, err := runtime.EmbeddedRuntimes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := runtime.SelectRuntime(builds, runtime.RuntimeSpec(runtime.RuntimePython))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b.Version
 }
 
 // Python build with PEP 723 deps. Hits live PyPI for the resolve;

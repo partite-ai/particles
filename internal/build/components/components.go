@@ -51,6 +51,11 @@ type Options struct {
 	// directory in the user cache dir. The directory is trusted:
 	// what's in it runs as native code.
 	CacheDir string
+
+	// RuntimesDir is where language runtime builds are installed (see
+	// runtime.Config.RuntimesDir). A particle is built with the newest
+	// runtime of its language found there or embedded.
+	RuntimesDir string
 }
 
 // embeddedWasm holds the three build-pipeline wasms baked into the
@@ -137,6 +142,7 @@ func NewWithOptions(_ context.Context, opts Options) (*Components, error) {
 	rt, err := runtime.New(runtime.Config{
 		Engine:      e,
 		CacheDir:    opts.CacheDir,
+		RuntimesDir: opts.RuntimesDir,
 		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
 	})
 	if err != nil {

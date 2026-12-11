@@ -249,7 +249,7 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// loaded fresh from particle.wasm in the artifact. All three
 	// kinds export the same particle:runtime contract.
 	selectedRuntime := manifest.ResolvedRuntime()
-	pre, err := r.preloadedInstancePre(ctx, selectedRuntime, particleFS)
+	pre, build, err := r.preloadedInstancePre(ctx, manifest.ResolvedRuntimeSpec(), particleFS)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 	}
@@ -282,26 +282,25 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// (the JS module loader resolves `import("/particle/bundle.mjs")`
 	// against this "/" root, so the artifact must stay reachable there);
 	// the rest of the artifact rides along (Python's `_deps/site-packages`
-	// wheels, author data files). Python additionally needs the embedded
-	// CPython stdlib at /usr/local/lib/python3.15 and the runtime
-	// bootstrap at /runtime.
+	// wheels, author data files). Python additionally needs its runtime
+	// build's CPython stdlib at /usr/local/lib/python<version> and the
+	// runtime bootstrap at /runtime.
 	if err := validateParticleBundle(particleFS, bundleFilename); err != nil {
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 	}
 	builtins := map[string]fs.FS{"particle": particleFS}
 	var wasiEnv []string
+	var reserved []string // guest paths the runtime's files take
 	if selectedRuntime == RuntimePython {
-		stdlibFS, err := pythonStdlibFS()
+		pb := r.python.build(build)
+		stdlibFS, bootstrapFS, err := pb.files()
 		if err != nil {
-			return nil, fmt.Errorf("runtime: load embedded python stdlib: %w", err)
+			return nil, fmt.Errorf("runtime: load the Python runtime (%s): %w", build.build, err)
 		}
-		bootstrapFS, err := pythonBootstrapFS()
-		if err != nil {
-			return nil, fmt.Errorf("runtime: load embedded python bootstrap: %w", err)
-		}
-		builtins[pythonStdlibMountPath] = stdlibFS
+		builtins[pb.stdlibMountPath()] = stdlibFS
 		builtins["runtime"] = bootstrapFS
 		wasiEnv = []string{"PYTHONHOME=/usr/local", "PYTHONNOUSERSITE=1"}
+		reserved = []string{"/" + pb.stdlibMountPath(), "/runtime"}
 	}
 	builtinFS := newMountedFS(builtins)
 
@@ -317,7 +316,7 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	if err != nil {
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)
 	}
-	reserved := builtinGuestPaths(selectedRuntime)
+	reserved = append(reserved, "/particle")
 	for _, e := range userEntries {
 		for _, r := range reserved {
 			if pathsOverlap(e.Path, r) {

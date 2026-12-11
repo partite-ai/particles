@@ -120,6 +120,7 @@ func bootParticle(ctx context.Context, db *sql.DB, entry registry.Entry, cliMoun
 	rt, err := runtime.New(runtime.Config{
 		Engine:      engine,
 		CacheDir:    cacheDir,
+		RuntimesDir: runtimesDir(),
 		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
 	})
 	if err != nil {

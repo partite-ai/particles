@@ -22,11 +22,12 @@ are not themselves redistributed.
 | Surface | Contents |
 |---|---|
 | `particle` Go binary (shipped) | Go stdlib + every module in `go.mod` (direct + indirect) |
-| `runtime/embed/particle-js-runtime.wasm.zst` (shipped) | QuickJS, wasm-rquickjs runtime, Rust libstd, wit-bindgen runtime, our TS shim |
-| `runtime/embed/python-engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
+| `runtime/embed/runtimes/js/` (shipped) | QuickJS, wasm-rquickjs runtime, Rust libstd, wit-bindgen runtime, our TS shim |
+| `runtime/embed/runtimes/python/engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
 | `runtime/embed/particle-link.wasm.zst` (shipped) | wit-component (including the libdl.so it links into every Python particle), wit-parser, wasmparser, wasm-encoder + transitive Rust crates, Rust libstd, our particle-link |
-| `runtime/embed/python3.15-stdlib.zip` (shipped) | CPython 3.15 standard library bytecode |
-| `runtime/embed/python-runtime-bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
+| `runtime/embed/runtimes/python/stdlib.zip` (shipped) | CPython 3.15 standard library bytecode |
+| `runtime/embed/runtimes/python/bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
+| Runtime archives in the `runtimes` release (shipped, downloaded by `particle runtime install`) | The same contents as the embedded runtime builds, for other versions: a `python-3.14-…` archive holds CPython 3.14 (section 3) in place of 3.15 |
 | `internal/build/components/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
 | `internal/build/components/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
 | `internal/build/components/embed/particle-typecheck.wasm.zst` (shipped) | TypeScript compiler, QuickJS, wasm-rquickjs |
@@ -81,7 +82,7 @@ text in `licenses/BSD-3-Clause.txt` covers it.
 
 ---
 
-## 3. CPython 3.15 and its bundled dependencies (in `python-engine/` and `python3.15-stdlib.zip`)
+## 3. CPython and its bundled dependencies (in a Python runtime build's `engine/` and `stdlib.zip`)
 
 CPython 3.15.3 is redistributed as the unmodified python.org source
 release, compiled to `wasm32-wasip2`. The full text of the PSF License Agreement v2 and
@@ -94,6 +95,12 @@ below.
 The source is not patched: the build only configures it (see
 `python-lib` in the `Makefile`), adds SQLite and zlib, and links the
 result as a shared library.
+
+The installable Python 3.14 runtime is built the same way from
+[dicej/cpython](https://github.com/dicej/cpython) at commit
+`0e13686da8bb881b059d35e23c32bcd2e6440099` (CPython 3.14.0 with WASI
+dynamic-linking support added), under the same license. Any patches a
+runtime build applies are in `components/python-runtime/patches/<version>/`.
 
 | Component | Version / commit | License | Where to look |
 |---|---|---|---|

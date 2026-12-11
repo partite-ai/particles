@@ -78,6 +78,18 @@ type Options struct {
 	// runtime in every Build, which takes seconds. The directory is
 	// trusted: what's in it runs as native code.
 	CacheDir string
+
+	// Runtime picks the language runtime to build with, as a runtime
+	// spec: "python/3.14", or just "python". Empty builds with the
+	// newest runtime of the source's language available locally —
+	// embedded in the binary or installed in RuntimesDir. A version
+	// given here is recorded in the manifest, so the particle keeps
+	// running on that version. Ignored when Component is set.
+	Runtime string
+
+	// RuntimesDir is where language runtime builds are installed (see
+	// runtime.Config.RuntimesDir). Empty uses only the embedded ones.
+	RuntimesDir string
 }
 
 // Result is what Build returns on success.
@@ -203,8 +215,17 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		return nil, &Error{Cause: errors.New("Options.Source is required")}
 	}
 
+	var spec runtime.RuntimeSpec
+	if opts.Runtime != "" && opts.Component == "" {
+		var err error
+		if spec, err = runtime.ParseRuntimeSpec(opts.Runtime); err != nil {
+			return nil, &Error{Cause: err}
+		}
+	}
+
 	comps, err := components.NewWithOptions(ctx, components.Options{
-		CacheDir: opts.CacheDir,
+		CacheDir:    opts.CacheDir,
+		RuntimesDir: opts.RuntimesDir,
 	})
 	if err != nil {
 		return nil, &Error{Cause: err}
@@ -220,20 +241,53 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		return nil, &Error{Phase: PhaseImportScan, Cause: err}
 	}
 
+	var lang runtime.RuntimeKind
 	switch kind {
 	case entryKindJS:
-		return buildJS(ctx, opts, comps, entry)
+		lang = runtime.RuntimeJS
 	case entryKindPython:
-		return buildPython(ctx, opts, comps, entry)
+		lang = runtime.RuntimePython
 	default:
 		return nil, &Error{Cause: fmt.Errorf("unsupported entry kind for %q", entry)}
 	}
+	if spec == "" {
+		spec = runtime.RuntimeSpec(lang)
+	} else if spec.Kind() != lang {
+		return nil, &Error{Cause: fmt.Errorf("runtime %s was asked for, but %s is a %s particle", spec, entry, lang)}
+	}
+	build, err := comps.ResolveRuntime(spec)
+	if err != nil {
+		return nil, &Error{Cause: err}
+	}
+	rt := buildRuntime{build: build, pinned: spec.Version() != ""}
+	if lang == runtime.RuntimeJS {
+		return buildJS(ctx, opts, comps, entry, rt)
+	}
+	return buildPython(ctx, opts, comps, entry, rt)
+}
+
+// buildRuntime is the language runtime a particle is built with.
+type buildRuntime struct {
+	build runtime.RuntimeBuild
+	// pinned is set when the build was asked for a version: the
+	// manifest then names it, as it does for a particle that needs it.
+	pinned bool
+}
+
+// spec is the runtime the built particle's manifest names: the
+// language alone, so the particle runs on the newest runtime the host
+// has, unless it must run on this version.
+func (rt buildRuntime) spec(mustPin bool) runtime.RuntimeSpec {
+	if rt.pinned || mustPin {
+		return rt.build.Spec()
+	}
+	return runtime.RuntimeSpec(rt.build.Kind)
 }
 
 // buildJS runs the JS/TS pipeline — the original six phases. Split
 // out from Build so the Python path can sit alongside without
 // language-conditional plumbing in every phase.
-func buildJS(ctx context.Context, opts Options, comps *components.Components, entry string) (*Result, error) {
+func buildJS(ctx context.Context, opts Options, comps *components.Components, entry string, rt buildRuntime) (*Result, error) {
 	var (
 		logs     []Log
 		warnings []Diagnostic
@@ -351,14 +405,14 @@ func buildJS(ctx context.Context, opts Options, comps *components.Components, en
 	// bundle-loading runtimes and future fully-WASM particles alike.
 	phaseStart(opts, PhaseManifestExtract)
 	sourceFS := memfs.FS{"bundle.mjs": &memfs.File{Data: bundleResult.JS}}
-	extracted, err := comps.ExtractManifest(ctx, runtime.RuntimeJS, sourceFS)
+	extracted, err := comps.ExtractManifest(ctx, rt.build.Spec(), sourceFS)
 	if err != nil {
 		return nil, &Error{Phase: PhaseManifestExtract, Logs: logs, Cause: err}
 	}
 	// Builder is the source of truth for `runtime` — the WIT record
 	// returned by get-manifest doesn't carry it. Entry-point extension
-	// drove the dispatch into buildJS, so the value is fixed here.
-	extracted.Runtime = runtime.RuntimeJS
+	// drove the dispatch into buildJS, so the language is fixed here.
+	extracted.Runtime = rt.spec(false)
 	if err := validateExtractedManifest(extracted, scan); err != nil {
 		return nil, &Error{Phase: PhaseManifestExtract, Logs: logs, Cause: err}
 	}
@@ -376,7 +430,7 @@ func buildJS(ctx context.Context, opts Options, comps *components.Components, en
 
 	// ---- Phase 6: assemble --------------------------------------------
 	phaseStart(opts, PhaseAssemble)
-	buildInfo, err := encodeBuildInfo(scan, resolvedPkgs)
+	buildInfo, err := encodeBuildInfo(scan, resolvedPkgs, rt.build)
 	if err != nil {
 		return nil, &Error{Phase: PhaseAssemble, Logs: logs, Cause: fmt.Errorf("encode build-info: %w", err)}
 	}
@@ -758,6 +812,7 @@ func assembleParticleFS(in particleFiles) fs.FS {
 type buildInfo struct {
 	BuildTime    string             `json:"buildTime"`
 	RuntimeAPI   string             `json:"runtimeApi"`
+	RuntimeBuild string             `json:"runtimeBuild"`
 	Capabilities []string           `json:"capabilities,omitempty"`
 	NpmDeps      []buildInfoDep     `json:"npmDeps,omitempty"`
 	Resolved     []buildInfoResolve `json:"resolved,omitempty"`
@@ -779,10 +834,11 @@ type buildInfoResolve struct {
 // Bumped when particle:host's WIT contract gets a major-version bump.
 const runtimeAPIVersion = "0.1.0"
 
-func encodeBuildInfo(scan *importscan.Result, resolved []components.ResolvedPackage) ([]byte, error) {
+func encodeBuildInfo(scan *importscan.Result, resolved []components.ResolvedPackage, rb runtime.RuntimeBuild) ([]byte, error) {
 	info := buildInfo{
 		BuildTime:    time.Now().UTC().Format(time.RFC3339),
 		RuntimeAPI:   runtimeAPIVersion,
+		RuntimeBuild: rb.String(),
 		Capabilities: scan.Capabilities,
 	}
 	for _, d := range scan.NpmDeps {

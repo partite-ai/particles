@@ -4,15 +4,15 @@
 #   make deno-npm          dist/deno-npm.wasm
 #   make pip-resolve       dist/pip-resolve.wasm
 #   make js-runtime        dist/particle-js-runtime.wasm
-#   make python-runtime    dist/python-engine/ (the Python engine's modules)
+#   make python-runtime    dist/python-engine-$(PYTHON)/ (the Python engine's modules)
 #   make particle-link     dist/particle-link.wasm
 #   make typecheck         dist/particle-typecheck.wasm
 #   make wasm-example      native-WASM particle test fixture
-#   make python-lib        CPython 3.15 as wasm32-wasip2 libpython3.15.{a,so}
-#   make python-stdlib-zip      runtime/embed/python3.15-stdlib.zip
-#   make python-bootstrap-zip   runtime/embed/python-runtime-bootstrap.zip
+#   make python-lib        CPython $(PYTHON) as wasm32-wasip2 libpython$(PYTHON).{a,so}
+#   make runtime-dir RUNTIME=python/3.14   a runtime build → dist/runtimes/python-3.14/
+#   make runtime-archive RUNTIME=python/3.14   …packed for the runtime index
 #   make embed             build-pipeline wasms → internal/build/components/embed/
-#   make runtime-embed     runtime wasms + zips → runtime/embed/
+#   make runtime-embed     newest js + python runtime builds, particle-link → runtime/embed/
 #   make win-trampoline    windows launcher stubs → cmd/particle/winstub/{amd64,arm64}/
 #   make tools             download/install the pinned build toolchain (below)
 #   make test              go test ./...
@@ -111,7 +111,8 @@ WASI_SYSROOT_SHARED := $(WASI_SYSROOT)/lib/wasm32-wasip2
 
 .PHONY: all clean test go-test embed runtime-embed win-trampoline tools \
         deno-npm pip-resolve js-runtime typecheck wasm-example \
-        python-lib python-runtime particle-link particle-link-wit python-stdlib-zip python-bootstrap-zip
+        python-lib python-runtime particle-link particle-link-wit python-stdlib-zip python-bootstrap-zip \
+        runtime-dir runtime-archive python-runtime-dir js-runtime-dir
 
 all: deno-npm pip-resolve js-runtime python-runtime particle-link typecheck
 
@@ -178,19 +179,6 @@ embed: deno-npm pip-resolve typecheck
 	go run ./tools/embedcompress $(DIST_DIR)/particle-typecheck.wasm $(BUILD_EMBED_DIR)/particle-typecheck.wasm.zst
 	@printf '✓  embedded:\n'; ls -lh $(BUILD_EMBED_DIR)/*.wasm.zst | awk '{print "    "$$5"  "$$NF}'
 
-# `go generate ./runtime/` runs this.
-runtime-embed: js-runtime python-runtime particle-link python-stdlib-zip python-bootstrap-zip
-	@mkdir -p $(RUNTIME_EMBED_DIR)
-	@echo 'compress (zstd max via tools/embedcompress) → $(RUNTIME_EMBED_DIR)/'
-	go run ./tools/embedcompress $(DIST_DIR)/particle-js-runtime.wasm $(RUNTIME_EMBED_DIR)/particle-js-runtime.wasm.zst
-	go run ./tools/embedcompress $(DIST_DIR)/particle-link.wasm       $(RUNTIME_EMBED_DIR)/particle-link.wasm.zst
-	rm -rf $(RUNTIME_EMBED_DIR)/python-engine
-	@mkdir -p $(RUNTIME_EMBED_DIR)/python-engine
-	cp $(PYTHON_ENGINE_DIR)/engine.json $(RUNTIME_EMBED_DIR)/python-engine/engine.json
-	@set -e; for f in $(PYTHON_ENGINE_DIR)/*.wasm $(PYTHON_ENGINE_DIR)/*.so; do \
-	  go run ./tools/embedcompress $$f $(RUNTIME_EMBED_DIR)/python-engine/$$(basename $$f).zst; \
-	done
-	@printf '✓  embedded:\n'; ls -lh $(RUNTIME_EMBED_DIR)/*.wasm.zst $(RUNTIME_EMBED_DIR)/*.zip $(RUNTIME_EMBED_DIR)/python-engine/* 2>/dev/null | awk '{print "    "$$5"  "$$NF}'
 
 # -----------------------------------------------------------------------------
 # win-trampoline — native Windows launcher stub (no_std Rust) embedded
@@ -407,14 +395,67 @@ wasm-example: | $(RUST_STAMP)
 # LD targets wasm32-wasip2) is deliberate and matches build.rs —
 # wasi-sdk's clang resolves both to the same sysroot artifacts.
 #
-# Bumping PYTHON_VERSION: update PYTHON_SHA256 (from python.org's
-# release page) and, on a minor bump, the pyo3 config file and
-# runtime/python_stdlib.go. Check that Platforms/WASI/config.toml in
-# the new source still names wasi-sdk $(WASI_SDK_VERSION).
+# Each Python version the runtime supports is described by PYTHON_<minor>_*
+# below; PYTHON picks the one a target builds (default: the newest,
+# which is the one embedded). Every version builds into its own dirs.
+#
+#   _VERSION      the CPython release (or fork revision's version)
+#   _BUILD        the runtime build number: bump it to publish a new
+#                 build of the same version, after adding a patch, say
+#   _URL/_SHA256  the source tarball, and _SRCDIR its top directory
+#   _CONFIG_SITE  configure's site file, relative to the source tree
+#   _CONFIGURE    extra configure flags; _ENV, extra configure env
+#
+# Patches in components/python-runtime/patches/<minor>/*.patch are
+# applied to the source, in name order, with `patch -p1`.
+#
+# Adding a version: add its block, and add it to PYTHON_VERSIONS (the
+# last one is embedded). Check that the new source's
+# Platforms/WASI/config.toml still names wasi-sdk $(WASI_SDK_VERSION).
 
-PYTHON_VERSION    := 3.15.3
-PYTHON_SHA256     := c2ff884704a084b8c9ef7b63f4ab2f1c533901fad36be52cfac6835be8e6baf6
-PYTHON_MINOR      := $(word 1,$(subst ., ,$(PYTHON_VERSION))).$(word 2,$(subst ., ,$(PYTHON_VERSION)))
+PYTHON_VERSIONS := 3.14 3.15
+PYTHON_EMBEDDED := $(lastword $(PYTHON_VERSIONS))
+# RUNTIME=python/3.14 (see runtime-dir) is another way to say PYTHON=3.14.
+ifeq ($(firstword $(subst /, ,$(RUNTIME))),python)
+PYTHON ?= $(word 2,$(subst /, ,$(RUNTIME)))
+endif
+PYTHON          ?= $(PYTHON_EMBEDDED)
+
+# 3.15: stock CPython. WASI dynamic linking (for native extensions'
+# dlopen) is upstream as of 3.15. configure insists on a HOSTRUNNER when
+# cross-compiling to WASI; the build itself never runs the wasm
+# interpreter (only `make test` and pythoninfo would), so wasmtime
+# needn't be installed. --without-system-libmpdec builds _decimal
+# against the bundled libmpdec, which the .so link pulls in.
+PYTHON_3.15_VERSION     := 3.15.3
+PYTHON_3.15_BUILD       := 1
+PYTHON_3.15_URL         := https://www.python.org/ftp/python/3.15.3/Python-3.15.3.tgz
+PYTHON_3.15_SHA256      := c2ff884704a084b8c9ef7b63f4ab2f1c533901fad36be52cfac6835be8e6baf6
+PYTHON_3.15_SRCDIR      := Python-3.15.3
+PYTHON_3.15_CONFIG_SITE := Platforms/WASI/config.site-wasm32-wasi
+PYTHON_3.15_CONFIGURE   := --enable-wasm-dynamic-linking --without-system-libmpdec
+PYTHON_3.15_ENV         := HOSTRUNNER=wasmtime
+
+# 3.14: dicej's fork, which adds the WASI dynamic linking 3.14 lacks
+# (what componentize-py built 3.14 from).
+PYTHON_3.14_REV         := 0e13686da8bb881b059d35e23c32bcd2e6440099
+PYTHON_3.14_VERSION     := 3.14.0
+PYTHON_3.14_BUILD       := 1
+PYTHON_3.14_URL         := https://github.com/dicej/cpython/archive/$(PYTHON_3.14_REV).tar.gz
+PYTHON_3.14_SHA256      := 8d42591ce8bed8a873ff7165fea6dfa46309ca32bd5cd8d5fc1b639d59c49a2f
+PYTHON_3.14_SRCDIR      := cpython-$(PYTHON_3.14_REV)
+PYTHON_3.14_CONFIG_SITE := Tools/wasm/wasi/config.site-wasm32-wasi
+PYTHON_3.14_CONFIGURE   :=
+PYTHON_3.14_ENV         :=
+
+ifeq ($(PYTHON_$(PYTHON)_VERSION),)
+$(error PYTHON=$(PYTHON): no such Python runtime (have: $(PYTHON_VERSIONS)))
+endif
+
+PYTHON_MINOR       := $(PYTHON)
+PYTHON_VERSION     := $(PYTHON_$(PYTHON)_VERSION)
+PYTHON_BUILD       := $(PYTHON_$(PYTHON)_BUILD)
+PYTHON_PATCHES     := $(sort $(wildcard components/python-runtime/patches/$(PYTHON)/*.patch))
 ZLIB_VERSION      := 1.3.1
 SQLITE_VERSION    := 3510200
 SQLITE_YEAR       := 2026
@@ -422,11 +463,11 @@ SQLITE_YEAR       := 2026
 # Source archive cache — survives `make clean`. Cache key = upstream
 # version, so `make clean && make python-lib` reuses the tarballs.
 CACHE_DIR         := $(PARTICLE_CACHE)/cpython-build
-CPYTHON_TARBALL   := $(CACHE_DIR)/Python-$(PYTHON_VERSION).tgz
+CPYTHON_TARBALL   := $(CACHE_DIR)/$(notdir $(PYTHON_$(PYTHON)_URL))
 ZLIB_TARBALL      := $(CACHE_DIR)/zlib-$(ZLIB_VERSION).tar.gz
 SQLITE_TARBALL    := $(CACHE_DIR)/sqlite-autoconf-$(SQLITE_VERSION).tar.gz
 
-PYBUILD_DIR        := $(CARGO_TARGET_BASE)/cpython-$(PYTHON_VERSION)-wasi-sdk-$(WASI_SDK_VERSION)
+PYBUILD_DIR        := $(CARGO_TARGET_BASE)/cpython-$(PYTHON_VERSION)-b$(PYTHON_BUILD)-wasi-sdk-$(WASI_SDK_VERSION)
 CPYTHON_SRC        := $(PYBUILD_DIR)/cpython
 ZLIB_SRC           := $(PYBUILD_DIR)/zlib-$(ZLIB_VERSION)
 SQLITE_SRC         := $(PYBUILD_DIR)/sqlite-autoconf-$(SQLITE_VERSION)
@@ -459,10 +500,9 @@ python-lib: $(PYTHON_LIB_SO)
 
 $(CPYTHON_TARBALL):
 	@mkdir -p $(CACHE_DIR)
-	curl -fsSL -o $@.tmp \
-	  https://www.python.org/ftp/python/$(PYTHON_VERSION)/Python-$(PYTHON_VERSION).tgz
-	@got=$(call SHA256,$@.tmp); [ "$$got" = '$(PYTHON_SHA256)' ] || { \
-	  echo "Python-$(PYTHON_VERSION).tgz: sha256 $$got, expected $(PYTHON_SHA256)" >&2; rm -f $@.tmp; exit 1; }
+	curl -fsSL -o $@.tmp $(PYTHON_$(PYTHON)_URL)
+	@got=$(call SHA256,$@.tmp); [ "$$got" = '$(PYTHON_$(PYTHON)_SHA256)' ] || { \
+	  echo "$(notdir $@): sha256 $$got, expected $(PYTHON_$(PYTHON)_SHA256)" >&2; rm -f $@.tmp; exit 1; }
 	mv $@.tmp $@
 
 $(ZLIB_TARBALL):
@@ -479,11 +519,14 @@ $(SQLITE_TARBALL):
 
 # ---- extract ----
 
-$(CPYTHON_SRC)/configure: $(CPYTHON_TARBALL)
+$(CPYTHON_SRC)/configure: $(CPYTHON_TARBALL) $(PYTHON_PATCHES)
 	@mkdir -p $(PYBUILD_DIR)
-	rm -rf $(CPYTHON_SRC) $(PYBUILD_DIR)/Python-$(PYTHON_VERSION)
+	rm -rf $(CPYTHON_SRC) $(PYBUILD_DIR)/$(PYTHON_$(PYTHON)_SRCDIR)
 	tar -xzf $(CPYTHON_TARBALL) -C $(PYBUILD_DIR)
-	mv $(PYBUILD_DIR)/Python-$(PYTHON_VERSION) $(CPYTHON_SRC)
+	mv $(PYBUILD_DIR)/$(PYTHON_$(PYTHON)_SRCDIR) $(CPYTHON_SRC)
+	@set -e; for p in $(abspath $(PYTHON_PATCHES)); do \
+	  echo "patch $$p"; patch -d $(CPYTHON_SRC) -p1 --no-backup-if-mismatch < $$p; \
+	done
 	touch $@
 
 $(ZLIB_SRC)/configure: $(ZLIB_TARBALL)
@@ -564,12 +607,7 @@ $(CPYTHON_DEPS_DIR)/lib/libsqlite3.a: $(SQLITE_SRC)/configure $(CPYTHON_SRC)/con
 # build.rs ordering. The `_sqlite3` line lists the extension's source
 # files because configure won't auto-wire them when cross-compiling.
 #
-# configure insists on a HOSTRUNNER when cross-compiling to WASI; the
-# build itself never runs the wasm interpreter (only `make test` and
-# pythoninfo would), so wasmtime doesn't need to be installed.
-# --enable-wasm-dynamic-linking gives the interpreter dlopen() for
-# native extension modules; --without-system-libmpdec builds _decimal
-# against the bundled libmpdec, which the .so link below pulls in.
+# The site file, flags and env that differ by version are PYTHON_<minor>_*.
 
 $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a: \
     $(CPYTHON_SRC)/configure \
@@ -579,8 +617,8 @@ $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a: \
     | $(WASI_SDK_CLANG)
 	@mkdir -p $(CPYTHON_WASI_DIR)
 	cd $(CPYTHON_WASI_DIR) && \
-	  CONFIG_SITE=../../Platforms/WASI/config.site-wasm32-wasi \
-	  HOSTRUNNER=wasmtime \
+	  CONFIG_SITE=../../$(PYTHON_$(PYTHON)_CONFIG_SITE) \
+	  $(PYTHON_$(PYTHON)_ENV) \
 	  WASI_SDK_PATH=$(WASI_SDK_PATH) \
 	  CFLAGS='--target=wasm32-wasip2 -fPIC -I$(CPYTHON_DEPS_DIR)/include' \
 	  LDFLAGS='--target=wasm32-wasip2 -L$(CPYTHON_DEPS_DIR)/lib' \
@@ -591,8 +629,7 @@ $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a: \
 	    --prefix=$(CPYTHON_WASI_DIR)/install \
 	    --disable-test-modules \
 	    --enable-ipv6 \
-	    --enable-wasm-dynamic-linking \
-	    --without-system-libmpdec
+	    $(PYTHON_$(PYTHON)_CONFIGURE)
 	@mkdir -p $(CPYTHON_WASI_DIR)/Modules
 	@printf '%s\n' '_sqlite3 _sqlite/blob.c _sqlite/connection.c _sqlite/cursor.c _sqlite/microprotocols.c _sqlite/module.c _sqlite/prepare_protocol.c _sqlite/row.c _sqlite/statement.c _sqlite/util.c -I$(CPYTHON_DEPS_DIR)/include -L$(CPYTHON_DEPS_DIR)/lib -lsqlite3' \
 	  > $(CPYTHON_WASI_DIR)/Modules/Setup.local
@@ -636,12 +673,12 @@ $(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a
 # ~21MB of it).
 # =============================================================================
 
-PYTHON_RUNTIME_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime
+PYTHON_RUNTIME_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime-$(PYTHON)
 PYTHON_RUNTIME_STATICLIB    := $(PYTHON_RUNTIME_CARGO_TARGET)/wasm32-wasip2/release/libpython_runtime.a
 PYTHON_RUNTIME_MAIN_WASM    := $(PYTHON_RUNTIME_CARGO_TARGET)/main.wasm
 PYTHON_RUNTIME_STUBS_O      := $(PYTHON_RUNTIME_CARGO_TARGET)/stubs.o
 PYTHON_RUNTIME_LIBFFI_SO    := $(PYTHON_RUNTIME_CARGO_TARGET)/libffi.so
-PYTHON_ENGINE_DIR           := $(DIST_DIR)/python-engine
+PYTHON_ENGINE_DIR           := $(DIST_DIR)/python-engine-$(PYTHON)
 
 # The engine's libraries: dlopen name=file. main.wasm is the engine's
 # main module.
@@ -657,8 +694,7 @@ PYTHON_ENGINE_LIBRARIES := \
 # script to introspect, so we tell it the interpreter it builds against:
 # a shared (not abi3) libpython$(PYTHON_MINOR). suppress_build_script_link_lines:
 # the main.wasm link below adds -lpython itself. Generated so it can't
-# drift from PYTHON_VERSION; the file name carries the version, so a bump
-# rewrites it.
+# drift from PYTHON; each version has its own.
 PYO3_CONFIG_FILE_ABS := $(abspath $(PYTHON_RUNTIME_CARGO_TARGET))/pyo3-cpython-$(PYTHON_MINOR).txt
 
 $(PYO3_CONFIG_FILE_ABS):
@@ -796,7 +832,8 @@ $(DIST_DIR)/particle-link.wasm: components/particle-link/Cargo.toml components/p
 	@printf '✓  '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
 # =============================================================================
-# python-{stdlib,bootstrap} zips — go:embed payloads for the runtime
+# python-{stdlib,bootstrap} zips — a Python runtime build's stdlib.zip
+# and bootstrap.zip
 # =============================================================================
 # python-stdlib-zip:  CPython's install/lib/python$(PYTHON_MINOR) tree, mounted
 #                     as a wasi preopen at /usr/local/lib/python$(PYTHON_MINOR) so
@@ -805,9 +842,9 @@ $(DIST_DIR)/particle-link.wasm: components/particle-link/Cargo.toml components/p
 #                     at /runtime; ensure_python_initialized inserts
 #                     /runtime onto sys.path before `import bootstrap`.
 
-PYTHON_STDLIB_ZIP    := $(RUNTIME_EMBED_DIR)/python$(PYTHON_MINOR)-stdlib.zip
+PYTHON_STDLIB_ZIP    := $(DIST_DIR)/python$(PYTHON_MINOR)-stdlib.zip
 PYTHON_STDLIB_SRC    := $(CPYTHON_WASI_DIR)/install/lib/python$(PYTHON_MINOR)
-PYTHON_BOOTSTRAP_ZIP := $(RUNTIME_EMBED_DIR)/python-runtime-bootstrap.zip
+PYTHON_BOOTSTRAP_ZIP := $(DIST_DIR)/python-runtime-bootstrap.zip
 PYTHON_BOOTSTRAP_SRC := components/python-runtime/python
 
 python-stdlib-zip: $(PYTHON_STDLIB_ZIP)
@@ -850,6 +887,91 @@ $(PYTHON_BOOTSTRAP_ZIP): $(PYTHON_BOOTSTRAP_SRC)/bootstrap.py $(wildcard $(PYTHO
 	@printf '✓  bootstrap zip: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
 # =============================================================================
+# Language runtime builds
+# =============================================================================
+# A runtime build is a directory (runtime/runtimes.go describes it):
+#
+#   runtime.json   {"kind", "version", "build", "hostApi"}
+#   python: engine/ (the engine's modules, *.zst, + engine.json),
+#           stdlib.zip, bootstrap.zip
+#   js:     runtime.wasm.zst
+#
+# The binary embeds the newest build of each language, under
+# runtime/embed/runtimes/<kind>/; `particle runtime install` installs
+# others from the signed runtime index, as archives `make runtime-archive`
+# packs. A new build of a version (a patch, say) bumps its build number:
+# PYTHON_<minor>_BUILD or JS_RUNTIME_BUILD.
+#
+# RUNTIME_HOST_API is the host contract a build is made for — Go's
+# runtime.RuntimeHostAPI, read from the source so they can't disagree.
+
+RUNTIME_HOST_API := $(shell sed -n 's/^const RuntimeHostAPI = \([0-9]*\).*/\1/p' runtime/runtimes.go)
+RUNTIMES_DIST    := $(DIST_DIR)/runtimes
+
+# The JS runtime has one version so far; its number is ours.
+JS_RUNTIME_VERSION := 1
+JS_RUNTIME_BUILD   := 1
+
+# runtime-json(kind,version,build,out)
+define runtime-json
+	printf '{"kind": "%s", "version": "%s", "build": %s, "hostApi": %s}\n' $(1) $(2) $(3) $(RUNTIME_HOST_API) > $(4)
+endef
+
+# RUNTIME=kind/version selects the build runtime-dir and runtime-archive
+# make (for python, PYTHON is set from it: see above).
+RUNTIME ?= python/$(PYTHON)
+RUNTIME_KIND := $(firstword $(subst /, ,$(RUNTIME)))
+ifeq ($(RUNTIME_KIND),js)
+ifneq ($(word 2,$(subst /, ,$(RUNTIME))),$(JS_RUNTIME_VERSION))
+$(error RUNTIME=$(RUNTIME): the JS runtime is version $(JS_RUNTIME_VERSION))
+endif
+else ifneq ($(RUNTIME_KIND),python)
+$(error RUNTIME=$(RUNTIME): want python/<version> or js/<version>)
+endif
+
+PYTHON_RUNTIME_DIR := $(RUNTIMES_DIST)/python-$(PYTHON)
+JS_RUNTIME_DIR     := $(RUNTIMES_DIST)/js-$(JS_RUNTIME_VERSION)
+
+python-runtime-dir: $(PYTHON_ENGINE_DIR)/engine.json $(PYTHON_STDLIB_ZIP) $(PYTHON_BOOTSTRAP_ZIP)
+	rm -rf $(PYTHON_RUNTIME_DIR)
+	@mkdir -p $(PYTHON_RUNTIME_DIR)/engine
+	cp $(PYTHON_ENGINE_DIR)/engine.json $(PYTHON_RUNTIME_DIR)/engine/engine.json
+	@set -e; for f in $(PYTHON_ENGINE_DIR)/*.wasm $(PYTHON_ENGINE_DIR)/*.so; do \
+	  go run ./tools/embedcompress $$f $(PYTHON_RUNTIME_DIR)/engine/$$(basename $$f).zst; \
+	done
+	cp $(PYTHON_STDLIB_ZIP) $(PYTHON_RUNTIME_DIR)/stdlib.zip
+	cp $(PYTHON_BOOTSTRAP_ZIP) $(PYTHON_RUNTIME_DIR)/bootstrap.zip
+	$(call runtime-json,python,$(PYTHON),$(PYTHON_BUILD),$(PYTHON_RUNTIME_DIR)/runtime.json)
+	@printf '✓  python/%s build %s → %s\n' $(PYTHON) $(PYTHON_BUILD) $(PYTHON_RUNTIME_DIR)
+
+js-runtime-dir: js-runtime
+	rm -rf $(JS_RUNTIME_DIR)
+	@mkdir -p $(JS_RUNTIME_DIR)
+	go run ./tools/embedcompress $(DIST_DIR)/particle-js-runtime.wasm $(JS_RUNTIME_DIR)/runtime.wasm.zst
+	$(call runtime-json,js,$(JS_RUNTIME_VERSION),$(JS_RUNTIME_BUILD),$(JS_RUNTIME_DIR)/runtime.json)
+	@printf '✓  js/%s build %s → %s\n' $(JS_RUNTIME_VERSION) $(JS_RUNTIME_BUILD) $(JS_RUNTIME_DIR)
+
+runtime-dir: $(RUNTIME_KIND)-runtime-dir
+
+# The archive `particle runtime install` downloads. Add it to the index
+# with tools/runtime-index (see RELEASING-RUNTIMES.md).
+runtime-archive: runtime-dir
+	go run ./tools/runtime-index pack $(if $(filter python,$(RUNTIME_KIND)),$(PYTHON_RUNTIME_DIR),$(JS_RUNTIME_DIR)) $(RUNTIMES_DIST)
+
+# `go generate ./runtime/` runs this. Embeds the newest Python
+# ($(PYTHON_EMBEDDED)) and the JS runtime, and particle-link, which
+# links every Python build.
+runtime-embed: particle-link js-runtime-dir
+	$(MAKE) python-runtime-dir PYTHON=$(PYTHON_EMBEDDED)
+	@mkdir -p $(RUNTIME_EMBED_DIR)
+	go run ./tools/embedcompress $(DIST_DIR)/particle-link.wasm $(RUNTIME_EMBED_DIR)/particle-link.wasm.zst
+	rm -rf $(RUNTIME_EMBED_DIR)/runtimes
+	@mkdir -p $(RUNTIME_EMBED_DIR)/runtimes
+	cp -R $(RUNTIMES_DIST)/python-$(PYTHON_EMBEDDED) $(RUNTIME_EMBED_DIR)/runtimes/python
+	cp -R $(JS_RUNTIME_DIR) $(RUNTIME_EMBED_DIR)/runtimes/js
+	@printf '✓  embedded:\n'; cd $(RUNTIME_EMBED_DIR) && find . -type f ! -name README.md | sort | xargs ls -lh | awk '{print "    "$$5"  "$$NF}'
+
+# =============================================================================
 # clean
 # =============================================================================
 # Wipes dist/, every off-workspace cargo target dir, the assembled wit/
@@ -867,6 +989,6 @@ clean:
 	rm -rf components/python-runtime/wit
 	rm -rf $(JS_RUNTIME_CARGO_TARGET) $(TYPECHECK_CARGO_TARGET) \
 	       $(PIP_RESOLVE_CARGO_TARGET) $(WASM_EXAMPLE_CARGO_TARGET) \
-	       $(PYTHON_RUNTIME_CARGO_TARGET) $(PARTICLE_LINK_CARGO_TARGET) \
+	       $(CARGO_TARGET_BASE)/python-runtime-* $(PARTICLE_LINK_CARGO_TARGET) \
 	       $(WIN_TRAMPOLINE_CARGO_TARGET)
-	rm -rf $(PYBUILD_DIR)
+	rm -rf $(CARGO_TARGET_BASE)/cpython-*

@@ -9,7 +9,7 @@ description = "Particle Python runtime — the engine's main module: owns the WI
 # `staticlib` makes cargo emit a single `.a` of Rust object code (incl.
 # libstd's bundled wasi-libc) with no wasm-component-ld invocation; the
 # Makefile then hand-links it into a PIC side module via wasi-sdk clang:
-# the engine's main.wasm, which particle-link links with libpython3.15.so,
+# the engine's main.wasm, which particle-link links with libpython3.X.so,
 # libc.so, libffi.so, wasi-emulated-* and wit-component's libdl.so.
 crate-type = ["staticlib"]
 

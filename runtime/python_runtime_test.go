@@ -2,13 +2,29 @@ package runtime_test
 
 import (
 	"context"
+	"crypto/sha256"
+	"encoding/hex"
+	"encoding/json"
 	"io/fs"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"regexp"
+	"strconv"
 	"strings"
 	"testing"
 	"testing/fstest"
+	"time"
 
+	"github.com/partite-ai/watigo"
+
+	"github.com/partite-ai/particles/credentials"
+	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/runtimeindex"
 	"github.com/partite-ai/particles/internal/testcache"
+	kvmem "github.com/partite-ai/particles/kv/memory"
 	"github.com/partite-ai/particles/runtime"
 )
 
@@ -285,28 +301,149 @@ particle = Particle(
 )
 `
 
-	res := buildPythonParticle(t, source)
-	if _, err := fs.Stat(res.Particle, "_deps/libraries.json"); err != nil {
-		t.Fatalf("the build listed no native libraries: %v", err)
-	}
-
-	ctx := context.Background()
-	rt, credStore, kvStore, cleanup := newRuntime(t, ctx)
-	defer cleanup()
-
-	p, err := rt.NewParticle(ctx, res.Particle, credStore, kvStore, nil)
-	if err != nil {
-		t.Fatalf("NewParticle: %v", err)
-	}
-	defer p.Close(ctx)
-
-	got, err := p.CallTool(ctx, "native", []byte(`{"text": "héllo wörld 123"}`))
-	if err != nil {
-		t.Fatalf("CallTool: %v", err)
-	}
-	for _, want := range []string{`"words": ["h\u00e9llo", "w\u00f6rld"]`, `_regex.cpython-315-wasm32-wasi.so`, `"yaml": {"a": [1, 2]}`} {
-		if !strings.Contains(string(got), want) {
-			t.Errorf("result lacks %s: %s", want, got)
+	// One subtest per Python runtime: the embedded one, and each built
+	// locally (`make runtime-archive RUNTIME=python/3.14`), installed
+	// through a signed index as `particle runtime install` would. The
+	// particle is built pinned to it, as any with native extensions is.
+	runtimesDir := t.TempDir()
+	versions := []string{embeddedPython(t).Version}
+	for _, b := range installLocalPythonArchives(t, runtimesDir) {
+		if b.Version != versions[0] {
+			versions = append(versions, b.Version)
 		}
 	}
+	for _, v := range versions {
+		t.Run("python/"+v, func(t *testing.T) {
+			src := fstest.MapFS{"Particlefile.py": &fstest.MapFile{Data: []byte(source)}}
+			res, err := build.Build(context.Background(), build.Options{
+				CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true,
+				Runtime: "python/" + v, RuntimesDir: runtimesDir,
+			})
+			if err != nil {
+				t.Fatalf("build.Build (python/%s): %v", v, err)
+			}
+			if _, err := fs.Stat(res.Particle, "_deps/libraries.json"); err != nil {
+				t.Fatalf("the build listed no native libraries: %v", err)
+			}
+
+			ctx := context.Background()
+			rt := newTestRuntimeCoreIn(t, runtimesDir)
+			defer rt.Close()
+			p, err := rt.NewParticle(ctx, res.Particle, credmem.New().Scoped("test"), kvmem.New().Scoped("test"), nil)
+			if err != nil {
+				t.Fatalf("NewParticle: %v", err)
+			}
+			defer p.Close(ctx)
+			if got, want := p.Manifest().Runtime, runtime.RuntimeSpec("python/"+v); got != want {
+				t.Errorf("manifest runtime %q, want %q: a particle with native extensions is pinned", got, want)
+			}
+
+			got, err := p.CallTool(ctx, "native", []byte(`{"text": "héllo wörld 123"}`))
+			if err != nil {
+				t.Fatalf("CallTool: %v", err)
+			}
+			abi := "cpython-" + strings.ReplaceAll(v, ".", "") + "-wasm32-wasi.so"
+			for _, want := range []string{`"words": ["h\u00e9llo", "w\u00f6rld"]`, "_regex." + abi, `"yaml": {"a": [1, 2]}`} {
+				if !strings.Contains(string(got), want) {
+					t.Errorf("result lacks %s: %s", want, got)
+				}
+			}
+		})
+	}
+}
+
+// embeddedPython is the Python runtime build embedded in the binary.
+func embeddedPython(t *testing.T) runtime.RuntimeBuild {
+	t.Helper()
+	builds, err := runtime.EmbeddedRuntimes()
+	if err != nil {
+		t.Fatal(err)
+	}
+	b, err := runtime.SelectRuntime(builds, runtime.RuntimeSpec(runtime.RuntimePython))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// installLocalPythonArchives installs the Python runtime archives built
+// in dist/runtimes into dir, through a signed index served locally.
+func installLocalPythonArchives(t *testing.T, dir string) []runtime.RuntimeBuild {
+	t.Helper()
+	archives, _ := filepath.Glob(filepath.Join("..", "dist", "runtimes", "python-*.zip"))
+	if len(archives) == 0 {
+		return nil
+	}
+	key, err := runtimeindex.GenerateKey()
+	if err != nil {
+		t.Fatal(err)
+	}
+	ix := runtimeindex.Index{Serial: 1, Issued: time.Unix(1, 0).UTC()}
+	files := map[string][]byte{}
+	for _, a := range archives {
+		data, err := os.ReadFile(a)
+		if err != nil {
+			t.Fatal(err)
+		}
+		m := regexp.MustCompile(`^python-([0-9.]+)-b([0-9]+)-api([0-9]+)\.zip$`).FindStringSubmatch(filepath.Base(a))
+		if m == nil {
+			continue
+		}
+		build, _ := strconv.Atoi(m[2])
+		api, _ := strconv.Atoi(m[3])
+		sum := sha256.Sum256(data)
+		files["/"+filepath.Base(a)] = data
+		ix.Runtimes = append(ix.Runtimes, runtimeindex.Entry{
+			Kind: "python", Version: m[1], Build: build, HostAPI: api,
+			URL: filepath.Base(a), SHA256: hex.EncodeToString(sum[:]), Size: int64(len(data)),
+		})
+	}
+	index, _ := json.Marshal(ix)
+	sig, err := runtimeindex.Sign(index, key)
+	if err != nil {
+		t.Fatal(err)
+	}
+	files["/index.json"] = index
+	files["/index.json.sig"], _ = json.Marshal(runtimeindex.Signatures{Signatures: []runtimeindex.Signature{sig}})
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if b, ok := files[r.URL.Path]; ok {
+			w.Write(b)
+			return
+		}
+		http.NotFound(w, r)
+	}))
+	defer srv.Close()
+
+	in := &runtime.Installer{Dir: dir, IndexURL: srv.URL + "/index.json", Keys: []string{key.Public().String()}}
+	var out []runtime.RuntimeBuild
+	for _, e := range ix.Runtimes {
+		if e.HostAPI != runtime.RuntimeHostAPI {
+			continue
+		}
+		r, err := in.Install(context.Background(), runtime.RuntimeSpec("python/"+e.Version))
+		if err != nil {
+			t.Fatalf("install python/%s: %v", e.Version, err)
+		}
+		t.Logf("python/%s: %s", e.Version, r.Build)
+		out = append(out, r.Build)
+	}
+	return out
+}
+
+func newTestRuntimeCoreIn(t *testing.T, runtimesDir string) *runtime.Runtime {
+	t.Helper()
+	e, err := watigo.NewEngine()
+	if err != nil {
+		t.Fatalf("watigo.NewEngine: %v", err)
+	}
+	rt, err := runtime.New(runtime.Config{
+		Engine:      e,
+		CacheDir:    testcache.Dir(t),
+		RuntimesDir: runtimesDir,
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
+	})
+	if err != nil {
+		t.Fatalf("runtime.New: %v", err)
+	}
+	return rt
 }

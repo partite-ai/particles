@@ -3,7 +3,7 @@
 //
 // All symbols are exported with default visibility so wasm-ld places
 // them in the export table; composition then makes them visible to
-// libpython3.15.so / libstd's wasi-pal references via the env shim.
+// libpython3.X.so / libstd's wasi-pal references via the env shim.
 
 // Rust's libstd references _CLOCK_PROCESS_CPUTIME_ID and
 // _CLOCK_THREAD_CPUTIME_ID via GOT.mem (e.g., in

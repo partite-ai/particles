@@ -124,6 +124,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 		newPingCmd(),
 		newReconfigureCmd(),
 		newRunCmd(),
+		newRuntimeCmd(),
 		newServeMCPCmd(),
 		newUnmountCmd(),
 	)

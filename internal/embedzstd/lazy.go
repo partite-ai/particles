@@ -1,8 +1,8 @@
 package embedzstd
 
 import (
-	"embed"
 	"fmt"
+	"io/fs"
 	"sync"
 
 	"github.com/partite-ai/watigo"
@@ -11,7 +11,7 @@ import (
 	"github.com/partite-ai/particles/internal/compcache"
 )
 
-// LazyComponent wraps `embed.FS` lookup → zstd decompression →
+// LazyComponent wraps FS lookup → zstd decompression →
 // compilation in a [sync.Once] cell. Construction just records the
 // path; the first Get call does the heavy work. Subsequent calls
 // return the cached result with no work.
@@ -48,15 +48,15 @@ func NewLazyComponent(path string) *LazyComponent {
 // `fs`, `e` and `cacheDir` must be the same on every call — they're
 // arguments rather than fields so callers don't have to maintain a
 // circular reference between Components and its lazy cells.
-func (lc *LazyComponent) Get(fs embed.FS, e *watigo.Engine, cacheDir string) (*component.Component, error) {
+func (lc *LazyComponent) Get(fsys fs.FS, e *watigo.Engine, cacheDir string) (*component.Component, error) {
 	lc.once.Do(func() {
-		compressed, err := fs.ReadFile(lc.path)
+		compressed, err := fs.ReadFile(fsys, lc.path)
 		if err != nil {
 			lc.err = fmt.Errorf("read %s: %w", lc.path, err)
 			return
 		}
 		comp, err := compcache.CompileKeyed(e, cacheDir, compressed, func() ([]byte, error) {
-			return Read(fs, lc.path)
+			return Read(fsys, lc.path)
 		})
 		if err != nil {
 			lc.err = fmt.Errorf("load %s: %w", lc.path, err)

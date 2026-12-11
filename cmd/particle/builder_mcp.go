@@ -244,8 +244,9 @@ func handleBuilderMCPBuildTool(ctx context.Context, db *sql.DB, cacheDir string,
 	}
 
 	res, err := build.Build(ctx, build.Options{
-		Source:   sourceFS,
-		CacheDir: cacheDir,
+		Source:      sourceFS,
+		CacheDir:    cacheDir,
+		RuntimesDir: runtimesDir(),
 	})
 	if err != nil {
 		return mcpToolError(formatBuildError(err)), nil

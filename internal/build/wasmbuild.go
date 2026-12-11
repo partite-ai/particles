@@ -41,14 +41,14 @@ func buildWasm(ctx context.Context, opts Options, comps *components.Components) 
 	}
 
 	phaseStart(opts, PhaseManifestExtract)
-	extracted, err := comps.ExtractManifest(ctx, runtime.RuntimeWasm, stagingFS)
+	extracted, err := comps.ExtractManifest(ctx, runtime.RuntimeSpec(runtime.RuntimeWasm), stagingFS)
 	if err != nil {
 		return nil, &Error{Phase: PhaseManifestExtract, Cause: err}
 	}
 	// Builder is the source of truth for `runtime` — the WIT record
 	// doesn't carry it. The caller asked for a wasm build via
 	// Options.Component, so the value is fixed here.
-	extracted.Runtime = runtime.RuntimeWasm
+	extracted.Runtime = runtime.RuntimeSpec(runtime.RuntimeWasm)
 	// Native wasm particles don't pass through importscan, so the
 	// kv cross-check in validateExtractedManifest is a no-op for
 	// this path; nil skips it.

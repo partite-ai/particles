@@ -6,6 +6,8 @@ import (
 	"os"
 	"path"
 	"strings"
+
+	"github.com/partite-ai/particles/runtime"
 )
 
 // sitePackages is where a Python particle's packages are in its artifact.
@@ -17,7 +19,7 @@ const sitePackages = "_deps/site-packages/"
 // particle's artifact, by path; the libraries in it are replaced by
 // their fixed-up versions and _deps/libraries.json is added. Returns
 // how many libraries there are: with none, files is left alone.
-func (c *Components) PrepareNativeLibraries(ctx context.Context, files map[string][]byte) (int, error) {
+func (c *Components) PrepareNativeLibraries(ctx context.Context, b runtime.RuntimeBuild, files map[string][]byte) (int, error) {
 	var libraries []string
 	for p := range files {
 		if strings.HasPrefix(p, sitePackages) && strings.HasSuffix(p, ".so") {
@@ -47,7 +49,7 @@ func (c *Components) PrepareNativeLibraries(ctx context.Context, files map[strin
 		}
 	}
 
-	if err := c.runtime.PrepareNativeLibraries(ctx, dir); err != nil {
+	if err := c.runtime.PrepareNativeLibraries(ctx, b, dir); err != nil {
 		return 0, err
 	}
 

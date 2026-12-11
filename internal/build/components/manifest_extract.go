@@ -18,9 +18,16 @@ import (
 // The same call shape works for current bundle-loading runtimes and
 // for any future fully-WASM particle whose only self-description
 // surface is the get-manifest export.
-func (c *Components) ExtractManifest(ctx context.Context, kind runtime.RuntimeKind, sourceFS fs.FS) (*runtime.Manifest, error) {
+func (c *Components) ExtractManifest(ctx context.Context, spec runtime.RuntimeSpec, sourceFS fs.FS) (*runtime.Manifest, error) {
 	if c.runtime == nil {
 		return nil, fmt.Errorf("components: runtime not loaded")
 	}
-	return c.runtime.IntrospectParticle(ctx, kind, sourceFS)
+	return c.runtime.IntrospectParticle(ctx, spec, sourceFS)
+}
+
+// ResolveRuntime returns the runtime build a particle naming spec is
+// built with: the newest available locally (see
+// [runtime.Runtime.ResolveRuntime]).
+func (c *Components) ResolveRuntime(spec runtime.RuntimeSpec) (runtime.RuntimeBuild, error) {
+	return c.runtime.ResolveRuntime(spec)
 }
