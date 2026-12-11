@@ -14,12 +14,9 @@ description = "Particle Python runtime — the engine's main module: owns the WI
 crate-type = ["staticlib"]
 
 [dependencies]
-# 0.57 matches the wit-bindgen-rt that Rust's libstd vendors on
-# wasm32-wasip2 for its wasi-pal cabi_realloc references. `async`
-# default feature off: we have no async fns, and async_support emits a
-# [task-yield] import that the canon ABI rejects unless the world
-# declares it.
-wit-bindgen = { version = "0.57", default-features = false, features = ["macros", "realloc"] }
+# `async` default feature off: we have no async fns, and async_support
+# emits component-model-async imports that watigo rejects.
+wit-bindgen = { version = "0.64", default-features = false, features = ["macros", "realloc"] }
 
 # PyO3 declares the host extension module `_runtime_host` (#[pymodule])
 # whose Rust functions wrap the wit-bindgen-generated particle:host/*

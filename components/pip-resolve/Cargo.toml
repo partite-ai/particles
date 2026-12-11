@@ -12,17 +12,17 @@ crate-type = ["cdylib"]
 # WIT bindings (export trait generation). wasi:http imports come from
 # wstd, which already declares them — the produced component picks them
 # up automatically.
-wit-bindgen = "0.39"
+wit-bindgen = "0.64"
 
 # Python packaging primitives + version solver. All compile cleanly
 # to wasm32-wasip2.
 pep508_rs = "0.9"
 pep440_rs = "0.7"
-pubgrub   = "0.3"
+pubgrub   = "0.4"
 
 # HTTP / async stack on top of wasi:http. Same crate the deno-npm
 # component uses — keeps the two build-time wasms close in shape.
-wstd = { version = "0.5", default-features = false }
+wstd = { version = "0.6", default-features = false }
 
 # Serialization for PyPI JSON responses.
 serde = { version = "1", features = ["derive"] }
@@ -36,7 +36,7 @@ hex = "0.4"
 # (a wheel is a zip archive). default-features off keeps it to the
 # deflate path — no aes/bzip2/zstd backends — so it stays small and
 # compiles clean to wasm32-wasip2.
-zip = { version = "2", default-features = false, features = ["deflate"] }
+zip = { version = "9", default-features = false, features = ["deflate"] }
 
 [profile.release]
 opt-level = "s"

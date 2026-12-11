@@ -168,7 +168,9 @@ fn read_requires_dist(path: &str) -> Result<Vec<String>, Error> {
         let entry = archive
             .by_index(i)
             .map_err(|e| Error::ResolutionError(format!("zip entry {i}: {e}")))?;
-        let name = entry.name();
+        let name = entry
+            .name()
+            .map_err(|e| Error::ResolutionError(format!("zip entry {i} name: {e}")))?;
         if name.ends_with(".dist-info/METADATA") {
             meta_name = Some(name.to_string());
             break;

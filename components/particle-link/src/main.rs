@@ -129,13 +129,15 @@ fn linker(engine_path: &Path, manifest: &Manifest, base: &Path) -> Result<wit_co
     let read = |p: PathBuf| std::fs::read(&p).with_context(|| format!("reading {}", p.display()));
     // libdl.so is wit-component's own: its dlopen/dlsym search the table
     // of dl-openable libraries this linker writes, whatever the format.
-    let mut l = wit_component::Linker::default().validate(true).debug_names(false).use_built_in_libdl(true);
-    l = l.library("main.wasm", &read(engine_base.join(&engine.main))?, false)?;
+    let mut l = wit_component::Linker::default();
+    l.use_built_in_libdl(true);
+    l.encoder().validate(true).debug_names(false);
+    l.library("main.wasm", &read(engine_base.join(&engine.main))?, false)?;
     for e in &engine.libraries {
-        l = l.library(&e.name, &read(engine_base.join(&e.file))?, true)?;
+        l.library(&e.name, &read(engine_base.join(&e.file))?, true)?;
     }
     for p in &manifest.libraries {
-        l = l.library(&p.name, &read(base.join(&p.file))?, true)?;
+        l.library(&p.name, &read(base.join(&p.file))?, true)?;
     }
     Ok(l)
 }
@@ -183,4 +185,9 @@ fn relative(path: &Path, base: &Path) -> Result<String> {
         .or_else(|_| path.strip_prefix(base.strip_prefix(".").unwrap_or(base)))
         .with_context(|| format!("{} is not under the manifest's directory {}", path.display(), base.display()))?;
     Ok(rel.to_str().context("non-UTF-8 path")?.to_string())
+}
+
+/// A wasmparser byte range (u64 offsets) as a slice range.
+fn span(r: &std::ops::Range<u64>) -> std::ops::Range<usize> {
+    r.start as usize..r.end as usize
 }

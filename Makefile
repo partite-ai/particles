@@ -675,6 +675,7 @@ python-runtime: $(PYTHON_ENGINE_DIR)/engine.json
 
 $(PYTHON_RUNTIME_STATICLIB): $(PYTHON_LIB_SO) \
     components/python-runtime/Cargo.toml \
+    components/python-runtime/Cargo.lock \
     components/python-runtime/src/lib.rs \
     components/python-runtime/src/host_module.rs \
     components/python-runtime/src/async_http.rs \
@@ -694,8 +695,8 @@ $(PYTHON_RUNTIME_STATICLIB): $(PYTHON_LIB_SO) \
 	    --target wasm32-wasip2 --release -j 1
 	@printf '✓  staticlib: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
-# stubs.c plugs the cabi_realloc_wit_bindgen_0_57_1 + _CLOCK_*_CPUTIME_ID
-# gaps that wit-bindgen 0.57.1 + libstd's wasi-pal leave open on wasip2.
+# stubs.c plugs the _CLOCK_*_CPUTIME_ID gap that libstd's wasi-pal
+# leaves open on wasip2.
 $(PYTHON_RUNTIME_STUBS_O): components/python-runtime/src/stubs.c | $(WASI_SDK_CLANG)
 	@mkdir -p $(@D)
 	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -O2 -c $< -o $@

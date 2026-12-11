@@ -224,7 +224,7 @@ pub async fn resolve(
     // and either succeeds, fails recoverably (needs more data), or
     // fails irrecoverably (real conflict or PyPI error we already
     // surfaced).
-    let solution: SelectedDependencies<CachedProvider<'_>> = loop {
+    let solution: SelectedDependencies<Package, Version> = loop {
         let provider = CachedProvider {
             cache: &cache,
             top_level,
@@ -278,9 +278,9 @@ pub async fn resolve(
 
     // Materialize. Skip the synthetic Root entry. Iterate in stable
     // (alphabetic) order so Particle.lock is reproducible.
-    let mut out = Vec::with_capacity(solution.len());
+    let mut out = Vec::new();
     let cache_ref = cache.borrow();
-    for (pkg, version) in &solution {
+    for (pkg, version) in solution.iter() {
         let name = match pkg {
             Package::Root => continue,
             Package::Named(n) => n.clone(),
@@ -441,8 +441,7 @@ impl<'a> DependencyProvider for CachedProvider<'a> {
         match package {
             Package::Root => {
                 // Root's "deps" are the user's top-level requirements.
-                let mut deps: DependencyConstraints<Package, Range<Version>> =
-                    DependencyConstraints::default();
+                let mut deps: BTreeMap<Package, Range<Version>> = BTreeMap::new();
                 for req in self.top_level {
                     if should_skip_marker(req) {
                         continue;
@@ -451,7 +450,7 @@ impl<'a> DependencyProvider for CachedProvider<'a> {
                     let r = requirement_to_range(req);
                     deps.insert(Package::Named(name), r);
                 }
-                Ok(Dependencies::Available(deps))
+                Ok(Dependencies::Available(deps.into_iter().collect()))
             }
             Package::Named(name) => {
                 let cache = self.cache.borrow();
@@ -515,8 +514,9 @@ fn parse_requires_dist(
     version: &Version,
     rds: &[String],
 ) -> Result<DependencyConstraints<Package, Range<Version>>, ProviderError> {
-    let mut deps: DependencyConstraints<Package, Range<Version>> =
-        DependencyConstraints::default();
+    // A BTreeMap so a dep listed twice (env-marker variants) can be
+    // intersected below; pubgrub's DependencyConstraints is a plain list.
+    let mut deps: BTreeMap<Package, Range<Version>> = BTreeMap::new();
     for rd in rds {
         let child = match Requirement::from_str(rd) {
             Ok(r) => r,
@@ -544,7 +544,7 @@ fn parse_requires_dist(
             }
         }
     }
-    Ok(deps)
+    Ok(deps.into_iter().collect())
 }
 
 /// Find a usable wheel for a specific version. Two acceptance paths:

@@ -10,9 +10,9 @@ anyhow = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.10"
-wasm-encoder = { version = "0.254", features = ["wasmparser"] }
-wasmparser = "0.254"
+wasm-encoder = { version = "0.264", features = ["wasmparser"] }
+wasmparser = "0.264"
 # Pinned exactly: a linked component's layout, which split.rs rewrites,
 # is wit-component's.
-wit-component = "=0.254.2"
-wit-parser = "=0.254.2"
+wit-component = "=0.264.0"
+wit-parser = "=0.264.0"

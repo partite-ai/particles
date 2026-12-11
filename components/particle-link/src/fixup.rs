@@ -50,7 +50,8 @@ pub fn fixup(module: &mut Vec<u8>) -> Result<Fixed> {
 
     let mut out = rewrite(module, &scan, realloc)?;
     let (resolve, world) = world(&interfaces)?;
-    wit_component::embed_component_metadata(&mut out, &resolve, world, StringEncoding::UTF8)?;
+    // Full interface names (wasi:io/streams@0.2.12), as watigo matches them.
+    wit_component::embed_component_metadata(&mut out, &resolve, world, StringEncoding::UTF8, false)?;
     *module = out;
     Ok(Fixed { wasi: interfaces, changed: true })
 }
@@ -164,7 +165,7 @@ fn rewrite(module: &[u8], scan: &Scan, realloc: u32) -> Result<Vec<u8>> {
     for p in Parser::new(0).parse_all(module) {
         let p = p?;
         let Some((id, range)) = p.as_section() else { continue };
-        let raw = &module[range.start..range.end];
+        let raw = &module[crate::span(&range)];
         match p {
             Payload::TypeSection(_) => {
                 saw_types = true;
@@ -217,7 +218,7 @@ fn append(raw: &[u8], entry: &[u8]) -> Result<Vec<u8>> {
     let n = r.read_var_u32()?;
     let mut s = Vec::new();
     (n + 1).encode(&mut s);
-    s.extend(&raw[r.original_position()..]);
+    s.extend(&raw[r.original_position() as usize..]);
     s.extend(entry);
     Ok(s)
 }

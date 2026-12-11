@@ -27,7 +27,7 @@ pub fn split(bytes: &[u8]) -> Result<(Vec<u8>, Vec<Library>)> {
         if depth == 0 {
             match &payload {
                 Payload::ModuleSection { unchecked_range, .. } => {
-                    let module = &bytes[unchecked_range.start..unchecked_range.end];
+                    let module = &bytes[crate::span(unchecked_range)];
                     if is_library(module)? {
                         let stripped = strip(module)?;
                         let digest = Sha256::digest(&stripped);
@@ -50,7 +50,7 @@ pub fn split(bytes: &[u8]) -> Result<(Vec<u8>, Vec<Library>)> {
                     continue;
                 }
                 Payload::ComponentSection { unchecked_range, .. } => {
-                    out.section(&RawSection { id: 4, data: &bytes[unchecked_range.start..unchecked_range.end] });
+                    out.section(&RawSection { id: 4, data: &bytes[crate::span(unchecked_range)] });
                     depth += 1;
                     continue;
                 }
@@ -65,7 +65,7 @@ pub fn split(bytes: &[u8]) -> Result<(Vec<u8>, Vec<Library>)> {
                 _ => {}
             }
             if let Some((id, range)) = payload.as_section() {
-                out.section(&RawSection { id, data: &bytes[range.start..range.end] });
+                out.section(&RawSection { id, data: &bytes[crate::span(&range)] });
             }
         } else if let Payload::End(_) = payload {
             depth -= 1;
@@ -116,7 +116,7 @@ fn strip(module: &[u8]) -> Result<Vec<u8>> {
             continue; // part of the code section, copied whole
         }
         if let Some((id, range)) = payload.as_section() {
-            out.section(&RawSection { id, data: &module[range.start..range.end] });
+            out.section(&RawSection { id, data: &module[crate::span(&range)] });
         }
     }
     Ok(out.finish())

@@ -118,9 +118,9 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 
 | Crate | License | Notes |
 |---|---|---|
-| pyo3 0.27 | MIT OR Apache-2.0 | © 2017-present PyO3 Project and contributors |
-| pyo3-ffi 0.27 | MIT OR Apache-2.0 | © PyO3 Project |
-| wit-bindgen 0.57 (runtime + macros) | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| pyo3 0.30 | MIT OR Apache-2.0 | © 2017-present PyO3 Project and contributors |
+| pyo3-ffi 0.30 | MIT OR Apache-2.0 | © PyO3 Project |
+| wit-bindgen 0.64 (runtime + macros) | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Our `python-runtime` crate, and `libffi.c` beside it | GPL-3.0-or-later | (this project) |
 
@@ -128,7 +128,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 
 | Crate | License | Notes |
 |---|---|---|
-| wit-component, wit-parser, wasmparser, wasm-encoder, wasm-metadata 0.254 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| wit-component, wit-parser, wasmparser, wasm-encoder, wasm-metadata 0.264 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | anyhow, serde, serde_json, sha2 and their transitive crates | MIT OR Apache-2.0 | see `cargo license` below |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Our `particle-link` crate | GPL-3.0-or-later | (this project) |
@@ -140,7 +140,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | QuickJS (the JS engine, embedded via wasm-rquickjs) | MIT | © 2017-2024 Fabrice Bellard, Charlie Gordon |
 | wasm-rquickjs runtime + Wizer pre-init | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | TypeScript compiler (in `particle-typecheck.wasm` only) | Apache-2.0 | © Microsoft Corporation. Microsoft's NOTICE applies. |
-| wit-bindgen 0.57 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| wit-bindgen 0.42 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Our `js-runtime` TypeScript shim | GPL-3.0-or-later | (this project) |
 
@@ -148,10 +148,11 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 
 | Crate | License | Notes |
 |---|---|---|
-| deno_npm 0.59 | MIT | © the Deno authors |
-| deno_semver 0.9.1 | MIT | © the Deno authors |
-| wstd 0.5 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance contributors |
-| wit-bindgen 0.39 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| deno_npm 0.73 | MIT | © the Deno authors |
+| deno_semver 0.10.2 | MIT | © the Deno authors |
+| wstd 0.6 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance contributors |
+| wit-bindgen 0.64 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| wide, safe_arch, bytemuck (via deno_npm) | Zlib OR Apache-2.0 OR MIT | © Lokathor |
 | serde, serde_json | MIT OR Apache-2.0 | © Erick Tryzelaar, David Tolnay, et al. |
 | async-trait 0.1 | MIT OR Apache-2.0 | © David Tolnay |
 | flate2 1 | MIT OR Apache-2.0 | © Alex Crichton |
@@ -168,9 +169,12 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 |---|---|---|
 | pep508_rs 0.9 | Apache-2.0 | © Konstin |
 | pep440_rs 0.7 | Apache-2.0 | © Konstin |
-| **pubgrub 0.3** | **MPL-2.0** | © Matthieu Pizenberg, Jacob Finkelman et al. See "MPL-2.0 obligations" below. |
-| wstd 0.5 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance contributors |
-| wit-bindgen 0.39 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| **pubgrub 0.4**, **version-ranges 0.1** | **MPL-2.0** | © Matthieu Pizenberg, Jacob Finkelman et al. See "MPL-2.0 obligations" below. |
+| priority-queue 2 (via pubgrub) | LGPL-3.0-or-later OR MPL-2.0 (used under MPL-2.0) | © Gianmarco Garrisi |
+| wstd 0.6 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance contributors |
+| wit-bindgen 0.64 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
+| zip 9 | MIT | © Mathijs van de Nes, Marli Frost, Ryan Levick, Chris Hennick |
+| zlib-rs (via zip's deflate) | Zlib | © Trifecta Tech Foundation and contributors |
 | serde, serde_json | MIT OR Apache-2.0 | © serde authors |
 | sha2 0.10, hex 0.4 | MIT OR Apache-2.0 | © RustCrypto / KokaKiwi |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
@@ -204,7 +208,9 @@ already satisfies the MIT attribution requirement.
 
 ## 6. MPL-2.0 obligations (for pubgrub)
 
-`pip-resolve.wasm` statically links `pubgrub` (MPL-2.0). MPL-2.0 is
+`pip-resolve.wasm` statically links `pubgrub` and its `version-ranges`
+crate (MPL-2.0), and `priority-queue`, which we take under its
+MPL-2.0 option. What follows for pubgrub applies to all three. MPL-2.0 is
 per-file copyleft, not whole-work copyleft, so it does **not**
 infect this project's GPL-3.0-or-later license. The downstream
 obligations we take on by redistributing pubgrub are:
