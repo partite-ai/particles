@@ -23,7 +23,7 @@ are not themselves redistributed.
 |---|---|
 | `particle` Go binary (shipped) | Go stdlib + every module in `go.mod` (direct + indirect) |
 | `runtime/embed/runtimes/js/` (shipped) | QuickJS, wasm-rquickjs runtime, Rust libstd, wit-bindgen runtime, our TS shim |
-| `runtime/embed/runtimes/python/engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
+| `runtime/embed/runtimes/python/engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, LLVM's C++ runtime (libc++, libc++abi, libunwind), PyO3, Rust libstd, wit-bindgen runtime, our Rust shim and libdl, libffi 3.5.2 with our wasm32 call code |
 | `runtime/embed/particle-link.wasm.zst` (shipped) | wit-component (including the libdl.so it links into every Python particle), wit-parser, wasmparser, wasm-encoder + transitive Rust crates, Rust libstd, our particle-link |
 | `runtime/embed/runtimes/python/stdlib.zip` (shipped) | CPython 3.15 standard library bytecode |
 | `runtime/embed/runtimes/python/bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
@@ -112,6 +112,9 @@ runtime build applies are in `components/python-runtime/patches/<version>/`.
 | SQLite | 3.51.x | public domain ("Blessing") | `licenses/CPython-PSF-and-incorporated.txt` (section C) |
 | wasi-libc | from wasi-sdk | MIT + Apache-2.0 with LLVM exception | `licenses/MIT.txt` + `licenses/Apache-2.0-with-LLVM-exception.txt` — © WebAssembly contributors |
 | wasi-emulated-{signal,getpid,process-clocks} | from wasi-sdk | MIT + Apache-2.0 with LLVM exception | as above |
+| libwasi-emulated-mman.so (`components/libmman`) | ours, derived from wasi-libc's `libc-bottom-half/mman/mman.c` | MIT + Apache-2.0 with LLVM exception (wasi-libc's part); GPL-3.0-or-later (ours) | as above |
+| libffi (`components/libffi`: headers, `prep_cif.c`, `types.c`; `ffitarget.h` from its wasm port) | 3.5.2 | MIT | `licenses/MIT.txt` — © Anthony Green, Red Hat, Inc., and others; the wasm port © Hood Chatham, Brion Vibber, Kleis Auke Wolthuizen, and others. Our `ffi.c` follows that port's argument lowering. |
+| libc++, libc++abi, libunwind (wasi-sdk 35's exceptions build, `eh/`) | LLVM 23.1.6, from wasi-sdk | Apache-2.0 WITH LLVM-exception | `licenses/Apache-2.0-with-LLVM-exception.txt` — © LLVM Project contributors |
 
 ---
 
@@ -129,7 +132,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | pyo3-ffi 0.30 | MIT OR Apache-2.0 | © PyO3 Project |
 | wit-bindgen 0.64 (runtime + macros) | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `python-runtime` crate, and `libffi.c` beside it | GPL-3.0-or-later | (this project) |
+| Our `python-runtime` crate, `components/libdl`, `components/libmman` (see above), and `components/libffi/src/ffi.c` and `ffi_dispatch.*` | GPL-3.0-or-later | (this project) |
 
 ### 4a′. In `particle-link.wasm`
 

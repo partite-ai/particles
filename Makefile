@@ -69,7 +69,11 @@ NPM_INSTALL := npm install --no-bin-links --no-audit --no-fund
 # rquickjs_macro").
 RUST_TOOLCHAIN        ?= 1.100.1
 
-WASI_SDK_VERSION      := 33
+# wasi-sdk 35 is the first to ship its exceptions C++ runtime as shared
+# libraries (eh/libc++.so, libc++abi.so, libunwind.so), which the Python
+# engine provides. Wheels with native code must be built with this
+# version: their C++ links against these libraries.
+WASI_SDK_VERSION      := 35
 WASM_TOOLS_VERSION    := 1.256.0
 # wasm-rquickjs 0.4.16 and 0.5.x generate WASI Preview 3 components only
 # (async exports, wasi:*@0.3.0 imports); the host (watigo) runs WASI 0.2.
@@ -391,10 +395,6 @@ wasm-example: | $(RUST_STAMP)
 #   5. hand-link libpython$(PYTHON_MINOR).so via --whole-archive + the
 #      HACL/mpdec/expat/zlib/sqlite static libs + wasi-emulated-* shims
 #
-# CFLAGS/LDFLAGS asymmetry (CC targets wasm32-wasi with wasip1 includes,
-# LD targets wasm32-wasip2) is deliberate and matches build.rs —
-# wasi-sdk's clang resolves both to the same sysroot artifacts.
-#
 # Each Python version the runtime supports is described by PYTHON_<minor>_*
 # below; PYTHON picks the one a target builds (default: the newest,
 # which is the one embedded). Every version builds into its own dirs.
@@ -411,7 +411,8 @@ wasm-example: | $(RUST_STAMP)
 #
 # Adding a version: add its block, and add it to PYTHON_VERSIONS (the
 # last one is embedded). Check that the new source's
-# Platforms/WASI/config.toml still names wasi-sdk $(WASI_SDK_VERSION).
+# Platforms/WASI/config.toml's wasi-sdk (3.15.3 names 33; it builds
+# with $(WASI_SDK_VERSION) too).
 
 PYTHON_VERSIONS := 3.14 3.15
 PYTHON_EMBEDDED := $(lastword $(PYTHON_VERSIONS))
@@ -482,13 +483,30 @@ PYTHON_LIB_SO      := $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).so
 # which one we got.
 HOST_PYTHON        := $(CPYTHON_NATIVE_DIR)/host-python
 
-# CFLAGS/LDFLAGS for the static C deps (zlib, sqlite). Matches build.rs
-# add_compile_envs() — CC targets wasm32-wasi + wasip1 includes, LD
-# targets wasm32-wasip2.
-DEPS_CFLAGS    := --target=wasm32-wasi --sysroot=$(WASI_SYSROOT) -I$(WASI_SYSROOT)/include/wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -fPIC
+# CFLAGS/LDFLAGS for the static C deps (zlib, sqlite): wasm32-wasip2,
+# like CPython. (wasi-sdk 35 dropped the wasm32-wasi alias they used.)
+DEPS_CFLAGS    := --target=wasm32-wasip2 --sysroot=$(WASI_SYSROOT) -D_WASI_EMULATED_SIGNAL -fPIC
 DEPS_LDFLAGS   := --target=wasm32-wasip2 --sysroot=$(WASI_SYSROOT) -L$(WASI_SYSROOT)/lib -lwasi-emulated-signal
-SQLITE_CFLAGS  := --target=wasm32-wasi --sysroot=$(WASI_SYSROOT) -I$(WASI_SYSROOT)/include/wasm32-wasip1 -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -fPIC -O2 -DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_RANDOMNESS -DSQLITE_OMIT_SHARED_CACHE
+SQLITE_CFLAGS  := --target=wasm32-wasip2 --sysroot=$(WASI_SYSROOT) -D_WASI_EMULATED_SIGNAL -D_WASI_EMULATED_PROCESS_CLOCKS -fPIC -O2 -DSQLITE_OMIT_WAL -DSQLITE_OMIT_LOAD_EXTENSION -DSQLITE_OMIT_LOCALTIME -DSQLITE_OMIT_RANDOMNESS -DSQLITE_OMIT_SHARED_CACHE
 SQLITE_LDFLAGS := --target=wasm32-wasip2 --sysroot=$(WASI_SYSROOT) -L$(WASI_SYSROOT)/lib
+
+# libffi (components/libffi), for CPython's _ctypes and for cffi: built
+# once per wasi-sdk, whatever the Python version. libffi.so is the
+# engine's; libffi.a (lib/, on its own so a static link finds it) is for
+# configure's checks and python.wasm, which link statically.
+LIBFFI_DIR     := $(CARGO_TARGET_BASE)/libffi-wasi-sdk-$(WASI_SDK_VERSION)
+LIBFFI_INCLUDE := $(CURDIR)/components/libffi/include
+LIBFFI_SRCS    := $(wildcard components/libffi/src/*.c)
+LIBFFI_HEADERS := $(wildcard components/libffi/include/*.h components/libffi/src/*.h)
+LIBFFI_OBJS    := $(patsubst components/libffi/src/%.c,$(LIBFFI_DIR)/obj/%.o,$(LIBFFI_SRCS))
+LIBFFI_A       := $(LIBFFI_DIR)/lib/libffi.a
+LIBFFI_SO      := $(LIBFFI_DIR)/libffi.so
+LIBDL_SO       := $(CARGO_TARGET_BASE)/libdl-wasi-sdk-$(WASI_SDK_VERSION)/libdl.so
+# Replaces wasi-sdk's libwasi-emulated-mman.so (same API, plus msync and
+# writing shared file mappings back), for CPython's mmap module.
+LIBMMAN_DIR    := $(CARGO_TARGET_BASE)/libmman-wasi-sdk-$(WASI_SDK_VERSION)
+LIBMMAN_SO     := $(LIBMMAN_DIR)/libwasi-emulated-mman.so
+LIBMMAN_A      := $(LIBMMAN_DIR)/lib/libwasi-emulated-mman.a
 
 # sha256 of a file, on Linux (sha256sum) or macOS (shasum).
 SHA256 = $$( { command -v sha256sum >/dev/null && sha256sum $(1) || shasum -a 256 $(1); } | awk '{print $$1}')
@@ -603,9 +621,12 @@ $(CPYTHON_DEPS_DIR)/lib/libsqlite3.a: $(SQLITE_SRC)/configure $(CPYTHON_SRC)/con
 
 # ---- CPython wasi cross-build ----
 #
-# Setup.local is written AFTER configure but BEFORE make, matching
-# build.rs ordering. The `_sqlite3` line lists the extension's source
-# files because configure won't auto-wire them when cross-compiling.
+# Setup.local is written BEFORE configure, which turns it into the
+# Makefile's module rules (written after, make can miss that it changed).
+# The `_sqlite3` line lists the extension's source files because
+# configure won't auto-wire them when cross-compiling.
+# mmap: CPython leaves it out on WASI; it's built against the engine's
+# libwasi-emulated-mman.so (components/libmman), which libpython links.
 #
 # The site file, flags and env that differ by version are PYTHON_<minor>_*.
 
@@ -614,12 +635,19 @@ $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a: \
     $(HOST_PYTHON) \
     $(CPYTHON_DEPS_DIR)/lib/libz.a \
     $(CPYTHON_DEPS_DIR)/lib/libsqlite3.a \
+    $(LIBFFI_A) \
+    $(LIBMMAN_A) \
     | $(WASI_SDK_CLANG)
-	@mkdir -p $(CPYTHON_WASI_DIR)
+	@mkdir -p $(CPYTHON_WASI_DIR)/Modules
+	@printf '%s\n' '_sqlite3 _sqlite/blob.c _sqlite/connection.c _sqlite/cursor.c _sqlite/microprotocols.c _sqlite/module.c _sqlite/prepare_protocol.c _sqlite/row.c _sqlite/statement.c _sqlite/util.c -I$(CPYTHON_DEPS_DIR)/include -L$(CPYTHON_DEPS_DIR)/lib -lsqlite3' \
+	  'mmap mmapmodule.c -D_WASI_EMULATED_MMAN -L$(LIBMMAN_DIR)/lib -lwasi-emulated-mman' \
+	  > $(CPYTHON_WASI_DIR)/Modules/Setup.local
 	cd $(CPYTHON_WASI_DIR) && \
 	  CONFIG_SITE=../../$(PYTHON_$(PYTHON)_CONFIG_SITE) \
 	  $(PYTHON_$(PYTHON)_ENV) \
 	  WASI_SDK_PATH=$(WASI_SDK_PATH) \
+	  LIBFFI_CFLAGS='-I$(LIBFFI_INCLUDE)' \
+	  LIBFFI_LIBS='-L$(LIBFFI_DIR)/lib -lffi' \
 	  CFLAGS='--target=wasm32-wasip2 -fPIC -I$(CPYTHON_DEPS_DIR)/include' \
 	  LDFLAGS='--target=wasm32-wasip2 -L$(CPYTHON_DEPS_DIR)/lib' \
 	  ../../Tools/wasm/wasi-env ../../configure -C \
@@ -630,14 +658,11 @@ $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a: \
 	    --disable-test-modules \
 	    --enable-ipv6 \
 	    $(PYTHON_$(PYTHON)_CONFIGURE)
-	@mkdir -p $(CPYTHON_WASI_DIR)/Modules
-	@printf '%s\n' '_sqlite3 _sqlite/blob.c _sqlite/connection.c _sqlite/cursor.c _sqlite/microprotocols.c _sqlite/module.c _sqlite/prepare_protocol.c _sqlite/row.c _sqlite/statement.c _sqlite/util.c -I$(CPYTHON_DEPS_DIR)/include -L$(CPYTHON_DEPS_DIR)/lib -lsqlite3' \
-	  > $(CPYTHON_WASI_DIR)/Modules/Setup.local
 	$(MAKE) -C $(CPYTHON_WASI_DIR) build_all install
 
 # ---- libpython$(PYTHON_MINOR).so (hand-linked, --whole-archive) ----
 
-$(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a
+$(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a $(LIBFFI_SO) $(LIBMMAN_SO)
 	$(WASI_SDK_PATH)/bin/clang \
 	  --target=wasm32-wasip2 -shared -o $@ \
 	  -Wl,--whole-archive $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a -Wl,--no-whole-archive \
@@ -651,7 +676,8 @@ $(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a
 	  $(CPYTHON_WASI_DIR)/Modules/expat/libexpat.a \
 	  $(CPYTHON_DEPS_DIR)/lib/libz.a \
 	  $(CPYTHON_DEPS_DIR)/lib/libsqlite3.a \
-	  -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks -ldl
+	  -lwasi-emulated-signal -lwasi-emulated-getpid -lwasi-emulated-process-clocks -ldl \
+	  -L$(LIBFFI_DIR) -l:libffi.so -L$(LIBMMAN_DIR) -l:libwasi-emulated-mman.so
 
 # =============================================================================
 # python-runtime — the Python engine, as modules: dist/python-engine/
@@ -666,8 +692,12 @@ $(PYTHON_LIB_SO): $(CPYTHON_WASI_DIR)/libpython$(PYTHON_MINOR).a
 # that exports particle:runtime/{tools,health,manifest} and dispatches
 # into a Python bootstrap module via the CPython C API (through PyO3).
 #
-# The engine has no C++ runtime: a C++ library links its own, statically,
-# as duckdb's does.
+# The engine also provides the C++ runtime, wasi-sdk's exceptions build
+# of libc++, libc++abi and libunwind (eh/), as shared libraries: C++
+# extensions link against them rather than each carrying a copy, and
+# share one exception tag, so an exception thrown in one module can be
+# caught in another. They're linked only into particles whose libraries
+# need them ("on_demand" in engine.json).
 #
 # Pass `KEEP_DEBUG=1` to keep the modules' DWARF (libpython alone has
 # ~21MB of it).
@@ -677,8 +707,15 @@ PYTHON_RUNTIME_CARGO_TARGET := $(CARGO_TARGET_BASE)/python-runtime-$(PYTHON)
 PYTHON_RUNTIME_STATICLIB    := $(PYTHON_RUNTIME_CARGO_TARGET)/wasm32-wasip2/release/libpython_runtime.a
 PYTHON_RUNTIME_MAIN_WASM    := $(PYTHON_RUNTIME_CARGO_TARGET)/main.wasm
 PYTHON_RUNTIME_STUBS_O      := $(PYTHON_RUNTIME_CARGO_TARGET)/stubs.o
-PYTHON_RUNTIME_LIBFFI_SO    := $(PYTHON_RUNTIME_CARGO_TARGET)/libffi.so
+PYTHON_RUNTIME_LIBFFI_SO    := $(LIBFFI_SO)
 PYTHON_ENGINE_DIR           := $(DIST_DIR)/python-engine-$(PYTHON)
+
+# The engine's libraries that are linked only when a particle's
+# libraries need them (by NEEDED, directly or not); not dlopen-able.
+PYTHON_ENGINE_ON_DEMAND := \
+  libc++.so=$(WASI_SYSROOT_SHARED)/eh/libc++.so \
+  libc++abi.so=$(WASI_SYSROOT_SHARED)/eh/libc++abi.so \
+  libunwind.so=$(WASI_SYSROOT_SHARED)/eh/libunwind.so
 
 # The engine's libraries: dlopen name=file. main.wasm is the engine's
 # main module.
@@ -686,9 +723,12 @@ PYTHON_ENGINE_LIBRARIES := \
   libpython$(PYTHON_MINOR).so=$(PYTHON_LIB_SO) \
   libc.so=$(WASI_SYSROOT_SHARED)/libc.so \
   libffi.so=$(PYTHON_RUNTIME_LIBFFI_SO) \
+  libdl.so=$(LIBDL_SO) \
   libwasi-emulated-signal.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-signal.so \
   libwasi-emulated-getpid.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-getpid.so \
-  libwasi-emulated-process-clocks.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-process-clocks.so
+  libwasi-emulated-process-clocks.so=$(WASI_SYSROOT_SHARED)/libwasi-emulated-process-clocks.so \
+  libwasi-emulated-mman.so=$(LIBMMAN_SO) \
+  $(PYTHON_ENGINE_ON_DEMAND)
 
 # PyO3 cross-compile config. There's no wasm32 Python for pyo3's build
 # script to introspect, so we tell it the interpreter it builds against:
@@ -778,14 +818,46 @@ $(PYTHON_RUNTIME_MAIN_WASM): $(PYTHON_RUNTIME_STATICLIB) $(PYTHON_RUNTIME_STUBS_
 	  -o $@
 	@printf '✓  main.wasm: '; ls -lh $@ | awk '{print $$5"  "$$NF}'
 
-# ---- libffi.so: libffi's entry points, failing (see the source) ----
-$(PYTHON_RUNTIME_LIBFFI_SO): components/python-runtime/src/libffi.c | $(WASI_SDK_CLANG)
+# ---- libdl.so (components/libdl): dlopen/dlsym over the linked libraries ----
+$(LIBDL_SO): components/libdl/libdl.c | $(WASI_SDK_CLANG)
 	@mkdir -p $(@D)
-	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -O2 -Wall -Wextra -shared \
-	  -Wl,--unresolved-symbols=import-dynamic $< -o $@
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -fvisibility=default -O2 -Wall -Wextra \
+	  -shared -Wl,--unresolved-symbols=import-dynamic $< -o $@
+
+# ---- libwasi-emulated-mman.so (components/libmman) ----
+# The .a (lib/, so it's found before the sysroot's) is for python.wasm.
+$(LIBMMAN_DIR)/mman.o: components/libmman/mman.c | $(WASI_SDK_CLANG)
+	@mkdir -p $(@D)
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -O2 -Wall -Wextra -c $< -o $@
+
+$(LIBMMAN_SO): $(LIBMMAN_DIR)/mman.o
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -shared $< -o $@
+
+$(LIBMMAN_A): $(LIBMMAN_DIR)/mman.o
+	@mkdir -p $(@D)
+	rm -f $@
+	$(WASI_SDK_PATH)/bin/ar rcs $@ $<
+
+# ---- libffi (components/libffi) ----
+# -fvisibility=default: libffi.so exports its API (clang's wasm default
+# is hidden); libffi's internals are FFI_HIDDEN. ffi_dispatch.c is
+# generated: go run ./tools/ffidispatch > components/libffi/src/ffi_dispatch.c
+$(LIBFFI_DIR)/obj/%.o: components/libffi/src/%.c $(LIBFFI_HEADERS) | $(WASI_SDK_CLANG)
+	@mkdir -p $(@D)
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -fPIC -fvisibility=default -O2 \
+	  -Wall -Wno-unused-parameter -DFFI_BUILDING -I$(LIBFFI_INCLUDE) -c $< -o $@
+
+$(LIBFFI_A): $(LIBFFI_OBJS)
+	@mkdir -p $(@D)
+	rm -f $@
+	$(WASI_SDK_PATH)/bin/ar rcs $@ $^
+
+$(LIBFFI_SO): $(LIBFFI_OBJS)
+	$(WASI_SDK_PATH)/bin/clang --target=wasm32-wasip2 -shared $^ -o $@
 
 # ---- dist/python-engine/: the modules, stripped, and engine.json ----
-$(PYTHON_ENGINE_DIR)/engine.json: $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_LIBFFI_SO) $(PYTHON_LIB_SO) | $(WASM_TOOLS)
+$(PYTHON_ENGINE_DIR)/engine.json: $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_LIBFFI_SO) $(LIBDL_SO) $(LIBMMAN_SO) $(PYTHON_LIB_SO) \
+    $(foreach f,$(PYTHON_ENGINE_ON_DEMAND),$(lastword $(subst =, ,$(f)))) | $(WASM_TOOLS)
 	rm -rf $(PYTHON_ENGINE_DIR)
 	@mkdir -p $(PYTHON_ENGINE_DIR)
 	@set -e; for f in main.wasm=$(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_ENGINE_LIBRARIES); do \
@@ -796,7 +868,9 @@ $(PYTHON_ENGINE_DIR)/engine.json: $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_L
 	@set -e; { \
 	  printf '{\n  "main": "main.wasm",\n  "libraries": [\n'; \
 	  sep=''; for f in $(PYTHON_ENGINE_LIBRARIES); do \
-	    name=$${f%%=*}; printf '%s    {"name": "%s", "file": "%s"}' "$$sep" $$name $$name; sep=$$',\n'; \
+	    name=$${f%%=*}; extra=; \
+	    case ' $(PYTHON_ENGINE_ON_DEMAND) ' in *" $$f "*) extra=', "on_demand": true';; esac; \
+	    printf '%s    {"name": "%s", "file": "%s"%s}' "$$sep" $$name $$name "$$extra"; sep=$$',\n'; \
 	  done; \
 	  printf '\n  ]\n}\n'; \
 	} > $@.tmp && mv $@.tmp $@

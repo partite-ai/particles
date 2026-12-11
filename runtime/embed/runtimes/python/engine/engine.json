@@ -4,8 +4,13 @@
     {"name": "libpython3.15.so", "file": "libpython3.15.so"},
     {"name": "libc.so", "file": "libc.so"},
     {"name": "libffi.so", "file": "libffi.so"},
+    {"name": "libdl.so", "file": "libdl.so"},
     {"name": "libwasi-emulated-signal.so", "file": "libwasi-emulated-signal.so"},
     {"name": "libwasi-emulated-getpid.so", "file": "libwasi-emulated-getpid.so"},
-    {"name": "libwasi-emulated-process-clocks.so", "file": "libwasi-emulated-process-clocks.so"}
+    {"name": "libwasi-emulated-process-clocks.so", "file": "libwasi-emulated-process-clocks.so"},
+    {"name": "libwasi-emulated-mman.so", "file": "libwasi-emulated-mman.so"},
+    {"name": "libc++.so", "file": "libc++.so", "on_demand": true},
+    {"name": "libc++abi.so", "file": "libc++abi.so", "on_demand": true},
+    {"name": "libunwind.so", "file": "libunwind.so", "on_demand": true}
   ]
 }

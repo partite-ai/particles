@@ -13,3 +13,5 @@ __pycache__/
 # them as derived keeps the repo from drifting.
 components/python-runtime/wit/
 components/wasm-example/wit/
+runtime-index.key
+runtime-index.pub

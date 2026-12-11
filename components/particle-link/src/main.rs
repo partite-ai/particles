@@ -35,6 +35,10 @@ struct Engine {
 struct EngineLibrary {
     name: String, // its dlopen name, such as libc.so
     file: String,
+    /// Linked only if a library needs it, directly or not (by its
+    /// dylink.0 NEEDED), like the C++ runtime; not dlopen-able.
+    #[serde(default)]
+    on_demand: bool,
 }
 
 /// A particle's native libraries, as prepare found them.
@@ -127,14 +131,18 @@ fn linker(engine_path: &Path, manifest: &Manifest, base: &Path) -> Result<wit_co
     let engine: Engine = serde_json::from_slice(&std::fs::read(engine_path)?).with_context(|| format!("{}", engine_path.display()))?;
     let engine_base = engine_path.parent().unwrap_or(Path::new("."));
     let read = |p: PathBuf| std::fs::read(&p).with_context(|| format!("reading {}", p.display()));
-    // libdl.so is wit-component's own: its dlopen/dlsym search the table
-    // of dl-openable libraries this linker writes, whatever the format.
+    // libdl.so searches the table of dl-openable libraries this linker
+    // writes. The engine has its own (components/libdl), which accepts
+    // every dlopen flag and can open the whole program; without one,
+    // wit-component's built-in libdl is used.
     let mut l = wit_component::Linker::default();
-    l.use_built_in_libdl(true);
+    l.use_built_in_libdl(!engine.libraries.iter().any(|e| e.name == "libdl.so"));
     l.encoder().validate(true).debug_names(false);
     l.library("main.wasm", &read(engine_base.join(&engine.main))?, false)?;
     for e in &engine.libraries {
-        l.library(&e.name, &read(engine_base.join(&e.file))?, true)?;
+        // wit-component keeps the dlopen-able libraries and what they
+        // need, and drops the rest.
+        l.library(&e.name, &read(engine_base.join(&e.file))?, !e.on_demand)?;
     }
     for p in &manifest.libraries {
         l.library(&p.name, &read(base.join(&p.file))?, true)?;
