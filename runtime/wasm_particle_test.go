@@ -9,8 +9,8 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 	"github.com/partite-ai/particles/internal/build"
 	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/runtime"
@@ -60,13 +60,13 @@ func TestAWasmParticleReleasesItsComponentWhenClosed(t *testing.T) {
 	if err := first.Close(ctx); err != nil {
 		t.Fatalf("Close: %v", err)
 	}
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
 	l := component.NewLinker(e)
 	defer l.Close()
-	if _, err := l.InstantiatePre(comp); !errors.Is(err, gotime.ErrClosed) {
+	if _, err := l.InstantiatePre(comp); !errors.Is(err, watigo.ErrClosed) {
 		t.Errorf("after Close, instantiating the component gives %v, want it closed", err)
 	}
 

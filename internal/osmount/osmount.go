@@ -28,7 +28,7 @@ import (
 	"path/filepath"
 	"time"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 // FS is a writable fs.FS rooted at a host directory. Construct it with

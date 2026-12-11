@@ -5,7 +5,7 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo/component"
 
 	gen "github.com/partite-ai/particles/internal/bindings/particle/host/credentials"
 )
@@ -51,21 +51,21 @@ func placeholderFor(id string) string { return PlaceholderPrefix + id }
 // GetPlaceholder reads metadata only — no secrets cross the
 // adapter at this stage. The wasi:http policy fetches secret slots
 // at substitution time, so the placeholder path stays cheap.
-func (a *adapter) GetPlaceholder(ctx context.Context, name string) (gen.PlaceholderInfo, error) {
+func (a *adapter) GetPlaceholder(ctx context.Context, name string) component.Result[gen.PlaceholderInfo, gen.CredentialError] {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
-		return gen.PlaceholderInfo{}, errToCredentialError(err)
+		return component.ResultError[gen.PlaceholderInfo, gen.CredentialError](errToCredentialError(err))
 	}
 
 	apply, ok := applySpecForMeta(desc.Meta)
 	if !ok {
-		return gen.PlaceholderInfo{}, gen.CredentialErrorTypeMismatch{Value: typeMismatchMessageForPlaceholder(name, desc.Meta)}
+		return component.ResultError[gen.PlaceholderInfo, gen.CredentialError](gen.CredentialErrorTypeMismatch{Value: typeMismatchMessageForPlaceholder(name, desc.Meta)})
 	}
 
-	return gen.PlaceholderInfo{
+	return component.ResultOK[gen.CredentialError](gen.PlaceholderInfo{
 		Placeholder: placeholderFor(desc.ID),
 		Apply:       apply,
-	}, nil
+	})
 }
 
 // GetConfiguredMethod returns the method name the user configured
@@ -73,38 +73,38 @@ func (a *adapter) GetPlaceholder(ctx context.Context, name string) (gen.Placehol
 // set for (particle, name). Particles that declare multiple
 // alternative methods (e.g. oauth2 + apikey) call this to find
 // out which method backs the named credential.
-func (a *adapter) GetConfiguredMethod(ctx context.Context, name string) (component.Option[string], error) {
+func (a *adapter) GetConfiguredMethod(ctx context.Context, name string) component.Result[component.Option[string], gen.CredentialError] {
 	method, err := a.store.ConfiguredMethod(ctx, name)
 	if err != nil {
-		return component.None[string](), errToCredentialError(err)
+		return component.ResultError[component.Option[string], gen.CredentialError](errToCredentialError(err))
 	}
 	if method == "" {
-		return component.None[string](), nil
+		return component.ResultOK[gen.CredentialError](component.None[string]())
 	}
-	return component.Some(method), nil
+	return component.ResultOK[gen.CredentialError](component.Some(method))
 }
 
 // GetRaw is the only adapter method that reads a secret — the
 // `value` of a RawMeta entry is what the particle wants. Two-step:
 // resolve the entry by name, then read SecretRoleValue.
-func (a *adapter) GetRaw(ctx context.Context, name string) (string, error) {
+func (a *adapter) GetRaw(ctx context.Context, name string) component.Result[string, gen.CredentialError] {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
-		return "", errToCredentialError(err)
+		return component.ResultError[string, gen.CredentialError](errToCredentialError(err))
 	}
 	if _, ok := desc.Meta.(RawMeta); !ok {
-		return "", gen.CredentialErrorTypeMismatch{
+		return component.ResultError[string, gen.CredentialError](gen.CredentialErrorTypeMismatch{
 			Value: fmt.Sprintf("getRaw is only valid for raw credentials; %q is %s", name, desc.Meta.Kind()),
-		}
+		})
 	}
 	value, err := a.store.ReadSecret(ctx, desc.ID, SecretRoleValue)
 	if err != nil {
 		// Both ErrNotFound and ErrSecretNotSet surface as
 		// not-configured here — the entry exists but no
 		// usable value is available.
-		return "", errToCredentialError(err)
+		return component.ResultError[string, gen.CredentialError](errToCredentialError(err))
 	}
-	return string(value), nil
+	return component.ResultOK[gen.CredentialError](string(value))
 }
 
 // applySpecForMeta returns the WIT apply-spec for metadata variants

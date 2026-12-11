@@ -70,7 +70,7 @@ func TestOAuthAdapter_Refresh_HappyPath(t *testing.T) {
 	}
 
 	a := &oauthAdapter{store: store, refresher: rf}
-	if err := a.Refresh(context.Background(), "github_oauth"); err != nil {
+	if err := res0(a.Refresh(context.Background(), "github_oauth")); err != nil {
 		t.Fatalf("Refresh: %v", err)
 	}
 
@@ -129,7 +129,7 @@ func TestOAuthAdapter_Refresh_RotatesRefreshToken(t *testing.T) {
 		},
 	}
 	a := &oauthAdapter{store: store, refresher: rf}
-	if err := a.Refresh(context.Background(), "x"); err != nil {
+	if err := res0(a.Refresh(context.Background(), "x")); err != nil {
 		t.Fatal(err)
 	}
 	rt, _ := store.ReadSecret(context.Background(), "id-1", SecretRoleRefreshToken)
@@ -140,7 +140,7 @@ func TestOAuthAdapter_Refresh_RotatesRefreshToken(t *testing.T) {
 
 func TestOAuthAdapter_Refresh_NotConfigured_NoEntry(t *testing.T) {
 	a := &oauthAdapter{store: &fakeStore{}, refresher: &fakeRefresher{}}
-	err := a.Refresh(context.Background(), "missing")
+	err := res0(a.Refresh(context.Background(), "missing"))
 	if _, ok := err.(gen.OauthErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -151,7 +151,7 @@ func TestOAuthAdapter_Refresh_NotOAuth(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("i", "x", APIKeyMeta{Location: ApplySpec{Kind: ApplyHeader, Name: "X-API"}}, nil)
 	a := &oauthAdapter{store: store, refresher: &fakeRefresher{}}
-	err := a.Refresh(context.Background(), "x")
+	err := res0(a.Refresh(context.Background(), "x"))
 	if _, ok := err.(gen.OauthErrorNotOauth); !ok {
 		t.Errorf("got %T, want NotOauth", err)
 	}
@@ -161,7 +161,7 @@ func TestOAuthAdapter_Refresh_NotConfigured_RefreshTokenMissing(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("i", "x", OAuth2Meta{TokenURL: "https://x"}, nil) // no refresh token slot
 	a := &oauthAdapter{store: store, refresher: &fakeRefresher{}}
-	err := a.Refresh(context.Background(), "x")
+	err := res0(a.Refresh(context.Background(), "x"))
 	if _, ok := err.(gen.OauthErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -179,7 +179,7 @@ func TestOAuthAdapter_Refresh_RefreshFailed_UpstreamError(t *testing.T) {
 		},
 	}
 	a := &oauthAdapter{store: store, refresher: rf}
-	err := a.Refresh(context.Background(), "x")
+	err := res0(a.Refresh(context.Background(), "x"))
 	rf2, ok := err.(gen.OauthErrorRefreshFailed)
 	if !ok {
 		t.Fatalf("got %T, want RefreshFailed", err)
@@ -201,7 +201,7 @@ func TestOAuthAdapter_Refresh_RefreshFailed_EmptyAccessToken(t *testing.T) {
 		},
 	}
 	a := &oauthAdapter{store: store, refresher: rf}
-	err := a.Refresh(context.Background(), "x")
+	err := res0(a.Refresh(context.Background(), "x"))
 	if _, ok := err.(gen.OauthErrorRefreshFailed); !ok {
 		t.Errorf("got %T, want RefreshFailed", err)
 	}
@@ -226,7 +226,7 @@ func TestOAuthAdapter_Refresh_PKCE_NoClientSecret(t *testing.T) {
 		},
 	}
 	a := &oauthAdapter{store: store, refresher: rf}
-	if err := a.Refresh(context.Background(), "x"); err != nil {
+	if err := res0(a.Refresh(context.Background(), "x")); err != nil {
 		t.Fatal(err)
 	}
 	if len(sawSecret) != 0 {

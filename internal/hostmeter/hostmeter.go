@@ -7,7 +7,7 @@
 //
 // Wiring: the runtime attaches a [Meter] to the per-call context
 // in armLimit, and a single stateless [Observer] is installed on
-// every particle's store. gotime tells it when a call enters and
+// every particle's store. watigo tells it when a call enters and
 // leaves every host function and resource destructor, WASI's
 // included; the observer consults the per-call ctx for a Meter and
 // Pause/Resume's it.
@@ -21,7 +21,7 @@ package hostmeter
 import (
 	"context"
 
-	"github.com/mpoindexter/gotime"
+	"github.com/partite-ai/watigo"
 
 	"github.com/partite-ai/particles/internal/trace"
 )
@@ -61,14 +61,14 @@ func MeterFromContext(ctx context.Context) Meter {
 	return m
 }
 
-// Observer is the [gotime.HostCallObserver] that meters host calls.
+// Observer is the [watigo.HostCallObserver] that meters host calls.
 // Stateless: install one (the zero value is ready to use) on every
 // particle's store, and it'll Pause/Resume any Meter attached to the
 // per-call ctx around each host invocation. With no Meter on ctx,
 // each event costs one ctx.Value lookup.
 type Observer struct{}
 
-var _ gotime.HostCallObserver = Observer{}
+var _ watigo.HostCallObserver = Observer{}
 
 // EnterHost pauses the per-call meter (if any) as control crosses
 // from wasm into a host function or resource destructor.
@@ -80,7 +80,7 @@ func (Observer) EnterHost(ctx context.Context) {
 }
 
 // ExitHost resumes the per-call meter (if any) as control returns to
-// wasm. gotime calls it for every EnterHost, including when the host
+// wasm. watigo calls it for every EnterHost, including when the host
 // function panics — so Pause/Resume always pair up.
 func (Observer) ExitHost(ctx context.Context) {
 	trace.EndHostCall(ctx)

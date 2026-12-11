@@ -16,7 +16,7 @@ import (
 	"testing"
 	"time"
 
-	httptypes "github.com/mpoindexter/gotime/wasi/bindings/wasi/http/types"
+	httptypes "github.com/partite-ai/watigo/wasi/bindings/wasi/http/types"
 
 	"github.com/partite-ai/particles/credentials"
 	"github.com/partite-ai/particles/credentials/memory"

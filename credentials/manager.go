@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	gen_creds "github.com/partite-ai/particles/internal/bindings/particle/host/credentials"
 	gen_oauth "github.com/partite-ai/particles/internal/bindings/particle/host/oauth"
@@ -84,12 +84,12 @@ func (m *Manager) NewHost(store Store, policy EgressPolicy) (*Host, error) {
 // Define defines `particle:host/credentials@0.1.0`,
 // `particle:host/oauth@0.1.0` and `particle:host/signing@0.1.0` in l.
 // get returns the Host of the store a call comes from.
-func Define(l *component.Linker, get func(*gotime.Store) *Host) error {
-	if err := gen_creds.Define(l, func(s *gotime.Store) gen_creds.Impl { return get(s).creds }); err != nil {
+func Define(l *component.Linker, get func(*watigo.Store) *Host) error {
+	if err := gen_creds.Define(l, func(s *watigo.Store) gen_creds.Impl { return get(s).creds }); err != nil {
 		return err
 	}
-	if err := gen_oauth.Define(l, func(s *gotime.Store) gen_oauth.Impl { return get(s).oauth }); err != nil {
+	if err := gen_oauth.Define(l, func(s *watigo.Store) gen_oauth.Impl { return get(s).oauth }); err != nil {
 		return err
 	}
-	return gen_sign.Define(l, func(s *gotime.Store) gen_sign.Impl { return get(s).signing })
+	return gen_sign.Define(l, func(s *watigo.Store) gen_sign.Impl { return get(s).signing })
 }

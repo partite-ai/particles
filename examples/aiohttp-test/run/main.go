@@ -12,7 +12,7 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mpoindexter/gotime"
+	"github.com/partite-ai/watigo"
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
@@ -46,7 +46,7 @@ func run() error {
 	}
 	fmt.Println("build: ok")
 
-	engine, err := gotime.NewEngine()
+	engine, err := watigo.NewEngine()
 	if err != nil {
 		return fmt.Errorf("engine: %w", err)
 	}

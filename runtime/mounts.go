@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"strings"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 // builtinGuestPaths returns the absolute guest paths the runtime serves
@@ -44,7 +44,7 @@ func pathsOverlap(a, b string) bool {
 //     regardless of what the host handed in); a read-write mount and
 //     every temp mount are exposed writable.
 //
-// File handles the guest leaves open are reclaimed by gotime at instance
+// File handles the guest leaves open are reclaimed by watigo at instance
 // teardown — closing the particle's store drops every outstanding
 // descriptor, closing the underlying fs.File — so no per-mount cleanup is needed here.
 func buildMountPreopens(m Manifest, mounts map[string]fs.FS) ([]wasi.Preopen, error) {

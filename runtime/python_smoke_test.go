@@ -6,9 +6,9 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/credentials"
 	gen_health "github.com/partite-ai/particles/internal/bindings/particle/runtime/health"
@@ -75,7 +75,7 @@ particle = Particle(
 		"bundle.py": &fstest.MapFile{Data: []byte(bundleSource)},
 	}
 	stderr := &bytes.Buffer{}
-	w := wasi.New(wasi.Config{
+	wcfg := wasi.Config{
 		Args: []string{"particle-python-runtime"},
 		Env: []string{
 			// Tell CPython where to find encodings/* etc.
@@ -90,7 +90,7 @@ particle = Particle(
 			{Path: "/runtime", FS: wasi.ImmutableFS{FS: bootstrapFS}},
 			{Path: "/particle", FS: wasi.ImmutableFS{FS: bundleFS}},
 		},
-	})
+	}
 
 	pre, err := python.instancePre(ctx, linker, bundleFS)
 	if err != nil {
@@ -108,12 +108,13 @@ particle = Particle(
 	if err != nil {
 		t.Fatal(err)
 	}
-	store := gotime.NewStore(engine, &particleHost{
-		wasi:        w,
-		logging:     &loggingImpl{},
-		credentials: credHost,
-		kv:          kvHost,
-	})
+	store := watigo.NewStore(engine,
+		watigo.WithLocal(particleHosts, &particleHost{
+			logging:     &loggingImpl{},
+			credentials: credHost,
+			kv:          kvHost,
+		}),
+		wasi.WithConfig(wcfg))
 	defer store.Close()
 
 	inst, err := pre.Instantiate(ctx, store)
@@ -240,7 +241,7 @@ particle = Particle(
 }
 
 // compileForTest compiles wasm through the test cache (see testEngine).
-func compileForTest(t *testing.T, e *gotime.Engine, wasm []byte) (*component.Component, error) {
+func compileForTest(t *testing.T, e *watigo.Engine, wasm []byte) (*component.Component, error) {
 	t.Helper()
 	return compcache.Compile(e, testCacheDir(t), wasm)
 }

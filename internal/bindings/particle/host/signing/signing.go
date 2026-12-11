@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:host/signing@0.1.0"
@@ -44,14 +44,18 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	Sign(ctx context.Context, name string, data []uint8) ([]uint8, error)
-	Verify(ctx context.Context, name string, data []uint8, signature []uint8) (bool, error)
+	Sign(ctx context.Context, name string, data []uint8) component.Result[[]uint8, SigningError]
+	Verify(ctx context.Context, name string, data []uint8, signature []uint8) component.Result[bool, SigningError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -61,27 +65,23 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).Sign(h_.Context(), p0_, p1_)
+		res_ := getImpl_(h_.Store()).Sign(ctx_, p0_, p1_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ SigningError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type12, 1)
-			putT10(w_, e_)
+			putT10(w_, res_.Err)
 			w_.EndCase(layout_type12, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type12, 0)
-		component.PutSlice(w_, v0_)
+		component.PutSlice(w_, res_.Ok)
 		w_.EndCase(layout_type12, 0)
 		return w_.Err()
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -93,21 +93,17 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).Verify(h_.Context(), p0_, p1_, p2_)
+		res_ := getImpl_(h_.Store()).Verify(ctx_, p0_, p1_, p2_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ SigningError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type13, 1)
-			putT10(w_, e_)
+			putT10(w_, res_.Err)
 			w_.EndCase(layout_type13, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type13, 0)
-		w_.Bool(v0_)
+		w_.Bool(res_.Ok)
 		w_.EndCase(layout_type13, 0)
 		return w_.Err()
 	}); err_ != nil {
@@ -193,7 +189,7 @@ func (ix_ *Instance) Sign(ctx context.Context, name string, data []uint8) ([]uin
 	r_ := &rv_
 	if c_ := r_.Case(layout_type12); c_ == 1 {
 		var e_ SigningError
-		e_ = getT10(r_, ix_)
+		e_ = getT10(r_)
 		r_.EndCase(layout_type12, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -223,7 +219,7 @@ func (ix_ *Instance) Verify(ctx context.Context, name string, data []uint8, sign
 	r_ := &rv_
 	if c_ := r_.Case(layout_type13); c_ == 1 {
 		var e_ SigningError
-		e_ = getT10(r_, ix_)
+		e_ = getT10(r_)
 		r_.EndCase(layout_type13, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -259,7 +255,7 @@ func putT10(w_ *component.Writer, v_ SigningError) {
 	}
 }
 
-func getT10(r_ *component.Reader, ix_ *Instance) SigningError {
+func getT10(r_ *component.Reader) SigningError {
 	var v_ SigningError
 	c_ := r_.Case(layout_type10)
 	switch c_ {

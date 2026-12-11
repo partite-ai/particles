@@ -12,6 +12,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/partite-ai/watigo/component"
 	gen "github.com/partite-ai/particles/internal/bindings/particle/host/oauth"
 )
 
@@ -273,27 +274,27 @@ var _ gen.Impl = (*oauthAdapter)(nil)
 //	refresh token slot empty        → not-configured
 //	upstream refresh fails or store
 //	  rejects the write             → refresh-failed(message)
-func (a *oauthAdapter) Refresh(ctx context.Context, name string) error {
+func (a *oauthAdapter) Refresh(ctx context.Context, name string) component.Result[struct{}, gen.OauthError] {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return gen.OauthErrorNotConfigured{}
+			return component.ResultError[struct{}, gen.OauthError](gen.OauthErrorNotConfigured{})
 		}
-		return gen.OauthErrorRefreshFailed{Value: err.Error()}
+		return component.ResultError[struct{}, gen.OauthError](gen.OauthErrorRefreshFailed{Value: err.Error()})
 	}
 	if _, ok := desc.Meta.(OAuth2Meta); !ok {
-		return gen.OauthErrorNotOauth{}
+		return component.ResultError[struct{}, gen.OauthError](gen.OauthErrorNotOauth{})
 	}
 	if _, err := rotateAccessToken(ctx, a.store, a.refresher, a.policy, desc.ID); err != nil {
 		// ErrNotFound (and the ErrSecretNotSet that wraps it)
 		// at this layer means the refresh token slot was empty —
 		// the credential isn't usable for refresh.
 		if errors.Is(err, ErrNotFound) {
-			return gen.OauthErrorNotConfigured{}
+			return component.ResultError[struct{}, gen.OauthError](gen.OauthErrorNotConfigured{})
 		}
-		return gen.OauthErrorRefreshFailed{Value: err.Error()}
+		return component.ResultError[struct{}, gen.OauthError](gen.OauthErrorRefreshFailed{Value: err.Error()})
 	}
-	return nil
+	return component.Result[struct{}, gen.OauthError]{}
 }
 
 // rotateAccessToken performs the OAuth 2.0 refresh mechanics for

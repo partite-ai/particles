@@ -12,7 +12,7 @@ import (
 	"github.com/partite-ai/particles/internal/testcache"
 )
 
-// All build tests run against the real gotime backend (the wasm
+// All build tests run against the real watigo backend (the wasm
 // artifacts are go:embed'd; `make embed` populates the dir). Tests
 // that don't need npm fetch-resolution run offline; the resolver path
 // is exercised through the dedicated resolver test below and is

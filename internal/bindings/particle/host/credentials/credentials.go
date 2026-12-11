@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:host/credentials@0.1.0"
@@ -81,17 +81,21 @@ type Impl interface {
 	// that declare multiple alternative methods (e.g. `oauth2` +
 	// `apikey` for the same provider) call this to find out which
 	// method backs the named credential.
-	GetConfiguredMethod(ctx context.Context, name string) (component.Option[string], error)
+	GetConfiguredMethod(ctx context.Context, name string) component.Result[component.Option[string], CredentialError]
 	// For basic, oauth2, apikey (substitution-based types).
-	GetPlaceholder(ctx context.Context, name string) (PlaceholderInfo, error)
+	GetPlaceholder(ctx context.Context, name string) component.Result[PlaceholderInfo, CredentialError]
 	// Only for type: "raw" credentials. Returns the actual stored value.
-	GetRaw(ctx context.Context, name string) (string, error)
+	GetRaw(ctx context.Context, name string) component.Result[string, CredentialError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -99,23 +103,19 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).GetConfiguredMethod(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).GetConfiguredMethod(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ CredentialError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type7, 1)
-			putT0(w_, e_)
+			putT0(w_, res_.Err)
 			w_.EndCase(layout_type7, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type7, 0)
-		if v0_.Some {
+		if res_.Ok.Some {
 			w_.Case(layout_type2, 1)
-			w_.String(v0_.Val)
+			w_.String(res_.Ok.Val)
 			w_.EndCase(layout_type2, 1)
 		} else {
 			w_.Case(layout_type2, 0)
@@ -126,7 +126,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -134,27 +134,23 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).GetPlaceholder(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).GetPlaceholder(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ CredentialError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type5, 1)
-			putT0(w_, e_)
+			putT0(w_, res_.Err)
 			w_.EndCase(layout_type5, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type5, 0)
-		putT4(w_, v0_)
+		putT4(w_, res_.Ok)
 		w_.EndCase(layout_type5, 0)
 		return w_.Err()
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[2], funcTypes[2], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[2], funcTypes[2], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -162,21 +158,17 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).GetRaw(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).GetRaw(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ CredentialError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type6, 1)
-			putT0(w_, e_)
+			putT0(w_, res_.Err)
 			w_.EndCase(layout_type6, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type6, 0)
-		w_.String(v0_)
+		w_.String(res_.Ok)
 		w_.EndCase(layout_type6, 0)
 		return w_.Err()
 	}); err_ != nil {
@@ -266,7 +258,7 @@ func (ix_ *Instance) GetConfiguredMethod(ctx context.Context, name string) (comp
 	r_ := &rv_
 	if c_ := r_.Case(layout_type7); c_ == 1 {
 		var e_ CredentialError
-		e_ = getT0(r_, ix_)
+		e_ = getT0(r_)
 		r_.EndCase(layout_type7, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -302,14 +294,14 @@ func (ix_ *Instance) GetPlaceholder(ctx context.Context, name string) (Placehold
 	r_ := &rv_
 	if c_ := r_.Case(layout_type5); c_ == 1 {
 		var e_ CredentialError
-		e_ = getT0(r_, ix_)
+		e_ = getT0(r_)
 		r_.EndCase(layout_type5, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
 		}
 		return v0_, e_
 	}
-	v0_ = getT4(r_, ix_)
+	v0_ = getT4(r_)
 	r_.EndCase(layout_type5, 0)
 	return v0_, r_.Err()
 }
@@ -331,7 +323,7 @@ func (ix_ *Instance) GetRaw(ctx context.Context, name string) (string, error) {
 	r_ := &rv_
 	if c_ := r_.Case(layout_type6); c_ == 1 {
 		var e_ CredentialError
-		e_ = getT0(r_, ix_)
+		e_ = getT0(r_)
 		r_.EndCase(layout_type6, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -374,7 +366,7 @@ func putT4(w_ *component.Writer, v_ PlaceholderInfo) {
 	putT3(w_, v_.Apply)
 }
 
-func getT0(r_ *component.Reader, ix_ *Instance) CredentialError {
+func getT0(r_ *component.Reader) CredentialError {
 	var v_ CredentialError
 	c_ := r_.Case(layout_type0)
 	switch c_ {
@@ -393,15 +385,15 @@ func getT0(r_ *component.Reader, ix_ *Instance) CredentialError {
 	return v_
 }
 
-func getT4(r_ *component.Reader, ix_ *Instance) PlaceholderInfo {
+func getT4(r_ *component.Reader) PlaceholderInfo {
 	var v_ PlaceholderInfo
 	v_.Placeholder = r_.String()
-	v_.Apply = getT3(r_, ix_)
+	v_.Apply = getT3(r_)
 	return v_
 }
 
 func putT3(w_ *component.Writer, v_ ApplySpec) {
-	w_.U32(uint32(v_.Kind))
+	w_.Enum(uint32(v_.Kind), 5)
 	if v_.Name.Some {
 		w_.Case(layout_type2, 1)
 		w_.String(v_.Name.Val)
@@ -420,7 +412,7 @@ func putT3(w_ *component.Writer, v_ ApplySpec) {
 	}
 }
 
-func getT3(r_ *component.Reader, ix_ *Instance) ApplySpec {
+func getT3(r_ *component.Reader) ApplySpec {
 	var v_ ApplySpec
 	v_.Kind = ApplyKind(r_.U32())
 	{

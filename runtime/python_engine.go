@@ -14,9 +14,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/internal/compcache"
 	"github.com/partite-ai/particles/internal/embedzstd"
@@ -48,7 +48,7 @@ const (
 // it linked: the modules it defined on the runtime's linker, and each
 // particle's wiring, by what it was linked from.
 type pythonEngine struct {
-	engine   *gotime.Engine
+	engine   *watigo.Engine
 	cacheDir string
 
 	loadOnce sync.Once
@@ -75,7 +75,7 @@ type linkedWiring struct {
 	pre  *component.InstancePre
 }
 
-func newPythonEngine(e *gotime.Engine, cacheDir string) *pythonEngine {
+func newPythonEngine(e *watigo.Engine, cacheDir string) *pythonEngine {
 	return &pythonEngine{
 		engine:   e,
 		cacheDir: cacheDir,
@@ -292,13 +292,13 @@ func (p *pythonEngine) run(ctx context.Context, args []string, preopens []wasi.P
 		return fmt.Errorf("load particle-link: %w", err)
 	}
 	var stderr bytes.Buffer
-	w := wasi.New(wasi.Config{
+	wcfg := wasi.Config{
 		Args:     append([]string{"particle-link"}, args...),
 		Stdout:   &stderr,
 		Stderr:   &stderr,
 		Preopens: preopens,
-	})
-	s := gotime.NewStore(p.engine, w)
+	}
+	s := watigo.NewStore(p.engine, wasi.WithConfig(wcfg))
 	defer s.Close()
 	inst, err := pre.Instantiate(ctx, s)
 	if err != nil {
@@ -323,7 +323,7 @@ func (p *pythonEngine) toolCommand() (*wasi.Command, *component.InstancePre, err
 			return
 		}
 		l := component.NewLinker(p.engine)
-		if err := wasi.Define(l, func(s *gotime.Store) *wasi.WASI { return s.Data().(*wasi.WASI) }); err != nil {
+		if err := wasi.Define(l); err != nil {
 			l.Close()
 			p.toolErr = err
 			return

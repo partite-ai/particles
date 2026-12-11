@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"io"
 
-	"github.com/mpoindexter/gotime"
+	"github.com/partite-ai/watigo"
 	"github.com/spf13/cobra"
 
 	"github.com/partite-ai/particles/credentials"
@@ -113,7 +113,7 @@ func bootParticle(ctx context.Context, db *sql.DB, entry registry.Entry, cliMoun
 		fmt.Fprintln(warnW, "warning:", cacheErr)
 	}
 
-	engine, err := gotime.NewEngine()
+	engine, err := watigo.NewEngine()
 	if err != nil {
 		return nil, nil, fmt.Errorf("wasm engine: %w", err)
 	}

@@ -3,7 +3,7 @@ name = "particle-link"
 version = "0.1.0"
 edition = "2024"
 publish = false
-description = "Links the Python engine with a particle's native libraries: `prepare` at particle build, `link` when the runtime first runs the particle. A wasm32-wasip2 command the runtime runs under gotime."
+description = "Links the Python engine with a particle's native libraries: `prepare` at particle build, `link` when the runtime first runs the particle. A wasm32-wasip2 command the runtime runs under watigo."
 
 [dependencies]
 anyhow = "1"

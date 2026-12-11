@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:build/pip-installer@0.1.0"
@@ -91,13 +91,17 @@ type Impl interface {
 	// `python-version` is informational for v1 (PyPI metadata is
 	// queried independently of interpreter version); reserved for
 	// future environment-marker evaluation.
-	ResolveAndFetch(ctx context.Context, reqs []PipRequest, pythonVersion string) ([]ResolvedWheel, error)
+	ResolveAndFetch(ctx context.Context, reqs []PipRequest, pythonVersion string) component.Result[[]ResolvedWheel, PipError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ []PipRequest
@@ -106,7 +110,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 			er_2 := &er_2v
 			p0_ = make([]PipRequest, n_1)
 			for i_3 := range p0_ {
-				p0_[i_3] = getT0(er_2, nil)
+				p0_[i_3] = getT0(er_2)
 			}
 		}
 		var p1_ string
@@ -114,24 +118,20 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).ResolveAndFetch(h_.Context(), p0_, p1_)
+		res_ := getImpl_(h_.Store()).ResolveAndFetch(ctx_, p0_, p1_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ PipError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type6, 1)
-			putT3(w_, e_)
+			putT3(w_, res_.Err)
 			w_.EndCase(layout_type6, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type6, 0)
 		{
-			ew_4v := w_.List(layout_type2, len(v0_))
+			ew_4v := w_.List(layout_type2, len(res_.Ok))
 			ew_4 := &ew_4v
-			for _, e_5 := range v0_ {
+			for _, e_5 := range res_.Ok {
 				putT2(ew_4, e_5)
 			}
 		}
@@ -240,7 +240,7 @@ func (ix_ *Instance) ResolveAndFetch(ctx context.Context, reqs []PipRequest, pyt
 	r_ := &rv_
 	if c_ := r_.Case(layout_type6); c_ == 1 {
 		var e_ PipError
-		e_ = getT3(r_, ix_)
+		e_ = getT3(r_)
 		r_.EndCase(layout_type6, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -252,7 +252,7 @@ func (ix_ *Instance) ResolveAndFetch(ctx context.Context, reqs []PipRequest, pyt
 		er_9 := &er_9v
 		v0_ = make([]ResolvedWheel, n_8)
 		for i_10 := range v0_ {
-			v0_[i_10] = getT2(er_9, ix_)
+			v0_[i_10] = getT2(er_9)
 		}
 	}
 	r_.EndCase(layout_type6, 0)
@@ -265,7 +265,7 @@ var funcTypes = [...]*types.Func{
 	{Params: []types.Param{{Name: "reqs", Type: type4}, {Name: "python-version", Type: types.String}}, Result: type6},
 }
 
-func getT0(r_ *component.Reader, ix_ *Instance) PipRequest {
+func getT0(r_ *component.Reader) PipRequest {
 	var v_ PipRequest
 	v_.Requirement = r_.String()
 	return v_
@@ -310,7 +310,7 @@ func putT0(w_ *component.Writer, v_ PipRequest) {
 	w_.String(v_.Requirement)
 }
 
-func getT3(r_ *component.Reader, ix_ *Instance) PipError {
+func getT3(r_ *component.Reader) PipError {
 	var v_ PipError
 	c_ := r_.Case(layout_type3)
 	switch c_ {
@@ -339,7 +339,7 @@ func getT3(r_ *component.Reader, ix_ *Instance) PipError {
 	return v_
 }
 
-func getT2(r_ *component.Reader, ix_ *Instance) ResolvedWheel {
+func getT2(r_ *component.Reader) ResolvedWheel {
 	var v_ ResolvedWheel
 	v_.Name = r_.String()
 	v_.Version = r_.String()

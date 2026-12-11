@@ -25,9 +25,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:runtime/tools@0.1.0"
@@ -85,14 +85,18 @@ func init() {
 type Impl interface {
 	// `arguments-json` is JSON pre-validated against the tool's input schema.
 	// Returns the handler's return value as JSON.
-	CallTool(ctx context.Context, name string, argumentsJson string) (string, error)
+	CallTool(ctx context.Context, name string, argumentsJson string) component.Result[string, ToolError]
 	ListTools(ctx context.Context) []ToolDef
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -102,28 +106,24 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).CallTool(h_.Context(), p0_, p1_)
+		res_ := getImpl_(h_.Store()).CallTool(ctx_, p0_, p1_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ ToolError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type5, 1)
-			putT3(w_, e_)
+			putT3(w_, res_.Err)
 			w_.EndCase(layout_type5, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type5, 0)
-		w_.String(v0_)
+		w_.String(res_.Ok)
 		w_.EndCase(layout_type5, 0)
 		return w_.Err()
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(h_ *component.HostCall) error {
-		v0_ := get_(h_.Store()).ListTools(h_.Context())
+	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(ctx_ context.Context, h_ *component.HostCall) error {
+		v0_ := getImpl_(h_.Store()).ListTools(ctx_)
 		wv_ := h_.Results()
 		w_ := &wv_
 		{
@@ -219,7 +219,7 @@ func (ix_ *Instance) CallTool(ctx context.Context, name string, argumentsJson st
 	r_ := &rv_
 	if c_ := r_.Case(layout_type5); c_ == 1 {
 		var e_ ToolError
-		e_ = getT3(r_, ix_)
+		e_ = getT3(r_)
 		r_.EndCase(layout_type5, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -247,7 +247,7 @@ func (ix_ *Instance) ListTools(ctx context.Context) ([]ToolDef, error) {
 		er_4 := &er_4v
 		v0_ = make([]ToolDef, n_3)
 		for i_5 := range v0_ {
-			v0_[i_5] = getT2(er_4, ix_)
+			v0_[i_5] = getT2(er_4)
 		}
 	}
 	return v0_, r_.Err()
@@ -296,7 +296,7 @@ func putT2(w_ *component.Writer, v_ ToolDef) {
 	}
 }
 
-func getT3(r_ *component.Reader, ix_ *Instance) ToolError {
+func getT3(r_ *component.Reader) ToolError {
 	var v_ ToolError
 	c_ := r_.Case(layout_type3)
 	switch c_ {
@@ -304,22 +304,22 @@ func getT3(r_ *component.Reader, ix_ *Instance) ToolError {
 		v_ = ToolErrorNotFound{}
 	case 1:
 		var x_ ToolErrorInvalidArguments
-		x_.Value = getT1(r_, ix_)
+		x_.Value = getT1(r_)
 		v_ = x_
 	case 2:
 		var x_ ToolErrorHandlerError
-		x_.Value = getT1(r_, ix_)
+		x_.Value = getT1(r_)
 		v_ = x_
 	case 3:
 		var x_ ToolErrorCapabilityDenied
-		x_.Value = getT1(r_, ix_)
+		x_.Value = getT1(r_)
 		v_ = x_
 	}
 	r_.EndCase(layout_type3, c_)
 	return v_
 }
 
-func getT2(r_ *component.Reader, ix_ *Instance) ToolDef {
+func getT2(r_ *component.Reader) ToolDef {
 	var v_ ToolDef
 	v_.Name = r_.String()
 	v_.Description = r_.String()
@@ -347,7 +347,7 @@ func putT1(w_ *component.Writer, v_ ErrorDetail) {
 	}
 }
 
-func getT1(r_ *component.Reader, ix_ *Instance) ErrorDetail {
+func getT1(r_ *component.Reader) ErrorDetail {
 	var v_ ErrorDetail
 	v_.Message = r_.String()
 	{

@@ -4,11 +4,11 @@
 // compiled code milliseconds.
 //
 // Entries are named by a hash of the wasm and the engine's artifact
-// version, so builds of gotime whose artifacts differ keep theirs apart.
+// version, so builds of watigo whose artifacts differ keep theirs apart.
 // An entry that doesn't load is compiled again and replaced. The
 // directory is trusted: its entries are loaded as native code.
 //
-// It is not gotime's own cache (gotime.WithCache) because it keys an
+// It is not watigo's own cache (watigo.WithCache) because it keys an
 // embedded component by its compressed bytes (see [CompileKeyed]): a
 // process that finds the compiled code doesn't decompress the wasm.
 package compcache
@@ -19,13 +19,13 @@ import (
 	"os"
 	"path/filepath"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 )
 
 // Compile compiles wasm for e, through the cache in dir. An empty dir
 // compiles without a cache.
-func Compile(e *gotime.Engine, dir string, wasm []byte) (*component.Component, error) {
+func Compile(e *watigo.Engine, dir string, wasm []byte) (*component.Component, error) {
 	return CompileKeyed(e, dir, wasm, func() ([]byte, error) { return wasm, nil })
 }
 
@@ -34,7 +34,7 @@ func Compile(e *gotime.Engine, dir string, wasm []byte) (*component.Component, e
 // called only if there is no usable entry, so a caller holding the wasm
 // compressed can key it by the compressed bytes and skip decompressing
 // it. An empty dir compiles without a cache.
-func CompileKeyed(e *gotime.Engine, dir string, key []byte, load func() ([]byte, error)) (*component.Component, error) {
+func CompileKeyed(e *watigo.Engine, dir string, key []byte, load func() ([]byte, error)) (*component.Component, error) {
 	if dir == "" {
 		wasm, err := load()
 		if err != nil {
@@ -65,7 +65,7 @@ func CompileKeyed(e *gotime.Engine, dir string, key []byte, load func() ([]byte,
 // CompileModule compiles the core module load returns for e, through the
 // cache in dir. key identifies the module, as in [CompileKeyed]. An
 // empty dir compiles without a cache.
-func CompileModule(e *gotime.Engine, dir string, key []byte, load func() ([]byte, error)) (*gotime.Module, error) {
+func CompileModule(e *watigo.Engine, dir string, key []byte, load func() ([]byte, error)) (*watigo.Module, error) {
 	if dir == "" {
 		wasm, err := load()
 		if err != nil {

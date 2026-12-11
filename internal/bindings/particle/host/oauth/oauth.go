@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:host/oauth@0.1.0"
@@ -46,13 +46,17 @@ func init() {
 type Impl interface {
 	// Force a refresh regardless of cached expiry. Used when upstream
 	// returns 401/403 on a token we thought was still valid.
-	Refresh(ctx context.Context, name string) error
+	Refresh(ctx context.Context, name string) component.Result[struct{}, OauthError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -60,16 +64,12 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		err_ := get_(h_.Store()).Refresh(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).Refresh(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ OauthError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type9, 1)
-			putT8(w_, e_)
+			putT8(w_, res_.Err)
 			w_.EndCase(layout_type9, 1)
 			return w_.Err()
 		}
@@ -159,7 +159,7 @@ func (ix_ *Instance) Refresh(ctx context.Context, name string) error {
 	r_ := &rv_
 	if c_ := r_.Case(layout_type9); c_ == 1 {
 		var e_ OauthError
-		e_ = getT8(r_, ix_)
+		e_ = getT8(r_)
 		r_.EndCase(layout_type9, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return err_
@@ -193,7 +193,7 @@ func putT8(w_ *component.Writer, v_ OauthError) {
 	}
 }
 
-func getT8(r_ *component.Reader, ix_ *Instance) OauthError {
+func getT8(r_ *component.Reader) OauthError {
 	var v_ OauthError
 	c_ := r_.Case(layout_type8)
 	switch c_ {

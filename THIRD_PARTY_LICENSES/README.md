@@ -50,7 +50,7 @@ update. To regenerate inventory after a `go.mod` change, run
 | github.com/google/jsonschema-go | v0.4.3 | Apache-2.0 | `licenses/Apache-2.0.txt` — © Google LLC |
 | github.com/klauspost/compress | v1.18.6 | Apache-2.0 + BSD-3-Clause + MIT (per-subpackage) | `licenses/Apache-2.0.txt`, `licenses/BSD-3-Clause.txt`, `licenses/MIT.txt` — © Klaus Post, the Go Authors, et al. |
 | github.com/modelcontextprotocol/go-sdk | v1.6.0 | MIT | `licenses/MIT.txt` — © Anthropic, PBC and contributors |
-| github.com/mpoindexter/gotime | v0.0.0 (local `replace`) | (owner's project; no LICENSE file yet) | Embeds a compiled wasmtime/Cranelift runtime and its Rust dependencies: Apache-2.0 WITH LLVM-exception, `licenses/Apache-2.0-with-LLVM-exception.txt` — © Bytecode Alliance contributors. Transitive Rust crates not yet inventoried. |
+| github.com/partite-ai/watigo | v0.0.0 (local `replace`) | (owner's project; no LICENSE file yet) | Embeds a compiled wasmtime/Cranelift runtime and its Rust dependencies: Apache-2.0 WITH LLVM-exception, `licenses/Apache-2.0-with-LLVM-exception.txt` — © Bytecode Alliance contributors. Transitive Rust crates not yet inventoried. |
 | github.com/spf13/cobra | v1.10.2 | Apache-2.0 | `licenses/Apache-2.0.txt` — © 2013 Steve Francia |
 | github.com/spf13/pflag | v1.0.9 | BSD-3-Clause | `licenses/BSD-3-Clause.txt` — © 2012 Alex Ogier, © 2012 The Go Authors |
 | github.com/zalando/go-keyring | v0.2.8 | MIT | `licenses/MIT.txt` — © Zalando SE |
@@ -244,7 +244,7 @@ in this tree that carry a non-trivial NOTICE are:
   the time of writing. Verify on `go.mod`/`Cargo.toml` bumps.
 - **HACL\*** (in CPython): NOTICE text included in
   `CPython-PSF-and-incorporated.txt`.
-- **wasmtime (via gotime) / wit-bindgen / wstd / wasm-rquickjs** (Bytecode Alliance): no
+- **wasmtime (via watigo) / wit-bindgen / wstd / wasm-rquickjs** (Bytecode Alliance): no
   separate NOTICE file required — the LLVM-exception variant of
   Apache-2.0 already covers the relevant cases.
 

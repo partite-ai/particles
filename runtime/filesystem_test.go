@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 func TestParseByteSize(t *testing.T) {

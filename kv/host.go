@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	gen "github.com/partite-ai/particles/internal/bindings/particle/host/kv"
 )
@@ -28,8 +28,8 @@ func NewHost(store Store) (*Host, error) {
 
 // Define defines `particle:host/kv@0.1.0` in l. get returns the Host of
 // the store a call comes from.
-func Define(l *component.Linker, get func(*gotime.Store) *Host) error {
-	return gen.Define(l, func(s *gotime.Store) gen.Impl { return get(s).impl })
+func Define(l *component.Linker, get func(*watigo.Store) *Host) error {
+	return gen.Define(l, func(s *watigo.Store) gen.Impl { return get(s).impl })
 }
 
 // -----------------------------------------------------------------------------
@@ -37,50 +37,49 @@ func Define(l *component.Linker, get func(*gotime.Store) *Host) error {
 // -----------------------------------------------------------------------------
 
 // adapter implements the generated kv interface over a Store. Store
-// failures become kv-error cases, which the guest sees as the call's
-// error result.
+// failures become kv-error cases, the call's err case.
 type adapter struct {
 	store Store
 }
 
 var _ gen.Impl = (*adapter)(nil)
 
-func (a *adapter) Get(ctx context.Context, key string) (component.Option[string], error) {
+func (a *adapter) Get(ctx context.Context, key string) component.Result[component.Option[string], gen.KvError] {
 	value, found, err := a.store.Get(ctx, key)
 	if err != nil {
-		return component.None[string](), liftError(err)
+		return component.ResultError[component.Option[string], gen.KvError](liftError(err))
 	}
 	if !found {
-		return component.None[string](), nil
+		return component.ResultOK[gen.KvError](component.None[string]())
 	}
-	return component.Some(value), nil
+	return component.ResultOK[gen.KvError](component.Some(value))
 }
 
-func (a *adapter) Set(ctx context.Context, key, value string) error {
+func (a *adapter) Set(ctx context.Context, key, value string) component.Result[struct{}, gen.KvError] {
 	if err := a.store.Set(ctx, key, value); err != nil {
-		return liftError(err)
+		return component.ResultError[struct{}, gen.KvError](liftError(err))
 	}
-	return nil
+	return component.Result[struct{}, gen.KvError]{}
 }
 
-func (a *adapter) Delete(ctx context.Context, key string) error {
+func (a *adapter) Delete(ctx context.Context, key string) component.Result[struct{}, gen.KvError] {
 	if err := a.store.Delete(ctx, key); err != nil {
-		return liftError(err)
+		return component.ResultError[struct{}, gen.KvError](liftError(err))
 	}
-	return nil
+	return component.Result[struct{}, gen.KvError]{}
 }
 
-func (a *adapter) List(ctx context.Context, prefix string) ([]string, error) {
+func (a *adapter) List(ctx context.Context, prefix string) component.Result[[]string, gen.KvError] {
 	keys, err := a.store.List(ctx, prefix)
 	if err != nil {
-		return nil, liftError(err)
+		return component.ResultError[[]string, gen.KvError](liftError(err))
 	}
 	if keys == nil {
 		// Emit an empty list rather than relying on nil's encoding,
 		// so particles always see `[]`.
 		keys = []string{}
 	}
-	return keys, nil
+	return component.ResultOK[gen.KvError](keys)
 }
 
 // liftError maps a Store error to a kv-error variant case.

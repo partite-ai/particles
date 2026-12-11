@@ -6,9 +6,9 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "wasi:logging/logging"
@@ -40,9 +40,13 @@ type Impl interface {
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ Level
@@ -54,7 +58,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		get_(h_.Store()).Log(h_.Context(), p0_, p1_, p2_)
+		getImpl_(h_.Store()).Log(ctx_, p0_, p1_, p2_)
 		return nil
 	}); err_ != nil {
 		return err_
@@ -129,7 +133,7 @@ func (ix_ *Instance) Log(ctx context.Context, level Level, context_ string, mess
 	}
 	wv_ := fr_.Args()
 	w_ := &wv_
-	w_.U32(uint32(level))
+	w_.Enum(uint32(level), 6)
 	w_.String(context_)
 	w_.String(message)
 	if err_ := fr_.Call(ctx); err_ != nil {

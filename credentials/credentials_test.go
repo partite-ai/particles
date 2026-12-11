@@ -7,8 +7,8 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	gen "github.com/partite-ai/particles/internal/bindings/particle/host/credentials"
 )
@@ -212,7 +212,7 @@ func TestManager_NewHost_RejectsNilStore(t *testing.T) {
 
 // Define must accept the generated bindings against a fresh linker.
 func TestDefine(t *testing.T) {
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,7 +224,7 @@ func TestDefine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Define(l, func(*gotime.Store) *Host { return h }); err != nil {
+	if err := Define(l, func(*watigo.Store) *Host { return h }); err != nil {
 		t.Fatalf("Define: %v", err)
 	}
 }
@@ -247,7 +247,7 @@ func TestAdapter_GetPlaceholder_Basic(t *testing.T) {
 	store.putWithSecrets("id-1", "db_creds", BasicMeta{Username: "alice"}, nil)
 
 	a := &adapter{store: store}
-	info, err := a.GetPlaceholder(context.Background(), "db_creds")
+	info, err := res1(a.GetPlaceholder(context.Background(), "db_creds"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
@@ -264,7 +264,7 @@ func TestAdapter_GetPlaceholder_OAuth2(t *testing.T) {
 	store.putWithSecrets("id-2", "gh", OAuth2Meta{ClientID: "client"}, nil)
 
 	a := &adapter{store: store}
-	info, err := a.GetPlaceholder(context.Background(), "gh")
+	info, err := res1(a.GetPlaceholder(context.Background(), "gh"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
@@ -284,7 +284,7 @@ func TestAdapter_GetPlaceholder_APIKey_PopulatesLocation(t *testing.T) {
 	a := &adapter{store: store}
 
 	t.Run("header", func(t *testing.T) {
-		info, err := a.GetPlaceholder(context.Background(), "k_header")
+		info, err := res1(a.GetPlaceholder(context.Background(), "k_header"))
 		if err != nil {
 			t.Fatalf("GetPlaceholder: %v", err)
 		}
@@ -296,7 +296,7 @@ func TestAdapter_GetPlaceholder_APIKey_PopulatesLocation(t *testing.T) {
 		}
 	})
 	t.Run("query", func(t *testing.T) {
-		info, err := a.GetPlaceholder(context.Background(), "k_query")
+		info, err := res1(a.GetPlaceholder(context.Background(), "k_query"))
 		if err != nil {
 			t.Fatalf("GetPlaceholder: %v", err)
 		}
@@ -305,7 +305,7 @@ func TestAdapter_GetPlaceholder_APIKey_PopulatesLocation(t *testing.T) {
 		}
 	})
 	t.Run("auth-scheme", func(t *testing.T) {
-		info, err := a.GetPlaceholder(context.Background(), "k_scheme")
+		info, err := res1(a.GetPlaceholder(context.Background(), "k_scheme"))
 		if err != nil {
 			t.Fatalf("GetPlaceholder: %v", err)
 		}
@@ -317,7 +317,7 @@ func TestAdapter_GetPlaceholder_APIKey_PopulatesLocation(t *testing.T) {
 
 func TestAdapter_GetPlaceholder_NotConfigured(t *testing.T) {
 	a := &adapter{store: &fakeStore{}}
-	_, err := a.GetPlaceholder(context.Background(), "missing")
+	_, err := res1(a.GetPlaceholder(context.Background(), "missing"))
 	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -326,7 +326,7 @@ func TestAdapter_GetPlaceholder_NotConfigured(t *testing.T) {
 func TestAdapter_GetPlaceholder_StorageError(t *testing.T) {
 	store := &fakeStore{getErr: errors.New("disk full")}
 	a := &adapter{store: store}
-	_, err := a.GetPlaceholder(context.Background(), "x")
+	_, err := res1(a.GetPlaceholder(context.Background(), "x"))
 	storage, ok := err.(gen.CredentialErrorStorageError)
 	if !ok {
 		t.Fatalf("got %T, want StorageError", err)
@@ -350,7 +350,7 @@ func TestAdapter_GetPlaceholder_TypeMismatch(t *testing.T) {
 			store := &fakeStore{}
 			store.putWithSecrets("i", "x", c.meta, nil)
 			a := &adapter{store: store}
-			_, err := a.GetPlaceholder(context.Background(), "x")
+			_, err := res1(a.GetPlaceholder(context.Background(), "x"))
 			tm, ok := err.(gen.CredentialErrorTypeMismatch)
 			if !ok {
 				t.Fatalf("got %T, want TypeMismatch", err)
@@ -368,7 +368,7 @@ func TestAdapter_GetPlaceholder_EmbedsID(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("stable-id-7", "db", BasicMeta{}, nil)
 	a := &adapter{store: store}
-	info, err := a.GetPlaceholder(context.Background(), "db")
+	info, err := res1(a.GetPlaceholder(context.Background(), "db"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
@@ -381,11 +381,11 @@ func TestAdapter_GetPlaceholder_StablePerCall(t *testing.T) {
 	store := &fakeStore{}
 	store.putWithSecrets("i", "db", BasicMeta{}, nil)
 	a := &adapter{store: store}
-	info1, err := a.GetPlaceholder(context.Background(), "db")
+	info1, err := res1(a.GetPlaceholder(context.Background(), "db"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
-	info2, err := a.GetPlaceholder(context.Background(), "db")
+	info2, err := res1(a.GetPlaceholder(context.Background(), "db"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder: %v", err)
 	}
@@ -427,7 +427,7 @@ func TestAdapter_GetRaw_Ok(t *testing.T) {
 		map[SecretRole][]byte{SecretRoleValue: []byte("the-actual-value")})
 	a := &adapter{store: store}
 
-	value, err := a.GetRaw(context.Background(), "sec")
+	value, err := res1(a.GetRaw(context.Background(), "sec"))
 	if err != nil {
 		t.Fatalf("GetRaw: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestAdapter_GetRaw_TypeMismatch(t *testing.T) {
 	store.putWithSecrets("i", "oauth", OAuth2Meta{}, nil)
 	a := &adapter{store: store}
 
-	_, err := a.GetRaw(context.Background(), "oauth")
+	_, err := res1(a.GetRaw(context.Background(), "oauth"))
 	tm, ok := err.(gen.CredentialErrorTypeMismatch)
 	if !ok {
 		t.Fatalf("got %T, want TypeMismatch", err)
@@ -455,7 +455,7 @@ func TestAdapter_GetRaw_TypeMismatch(t *testing.T) {
 
 func TestAdapter_GetRaw_NotConfigured_NoEntry(t *testing.T) {
 	a := &adapter{store: &fakeStore{}}
-	_, err := a.GetRaw(context.Background(), "missing")
+	_, err := res1(a.GetRaw(context.Background(), "missing"))
 	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -471,7 +471,7 @@ func TestAdapter_GetRaw_NotConfigured_EntryButSecretEmpty(t *testing.T) {
 	store.putWithSecrets("i", "sec", RawMeta{}, nil) // no secrets
 	a := &adapter{store: store}
 
-	_, err := a.GetRaw(context.Background(), "sec")
+	_, err := res1(a.GetRaw(context.Background(), "sec"))
 	if _, ok := err.(gen.CredentialErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -492,11 +492,11 @@ func TestAdapter_ScopedByStore(t *testing.T) {
 	yaml := &adapter{store: yamlStore}
 	json := &adapter{store: jsonStore}
 
-	info1, err := yaml.GetPlaceholder(context.Background(), "k")
+	info1, err := res1(yaml.GetPlaceholder(context.Background(), "k"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder (yaml): %v", err)
 	}
-	info2, err := json.GetPlaceholder(context.Background(), "k")
+	info2, err := res1(json.GetPlaceholder(context.Background(), "k"))
 	if err != nil {
 		t.Fatalf("GetPlaceholder (json): %v", err)
 	}

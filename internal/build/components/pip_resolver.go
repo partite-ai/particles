@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"os"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 
 	gen_pip "github.com/partite-ai/particles/internal/bindings/particle/build/pip-installer"
 )

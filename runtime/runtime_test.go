@@ -9,7 +9,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/mpoindexter/gotime"
+	"github.com/partite-ai/watigo"
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
@@ -556,7 +556,7 @@ func TestRuntime_Ping_Implemented(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 func TestRuntime_New_RejectsMissingDeps(t *testing.T) {
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -573,9 +573,9 @@ func TestRuntime_New_RejectsMissingDeps(t *testing.T) {
 // through the tests' wasm cache.
 func newTestRuntimeCore(t *testing.T) *runtime.Runtime {
 	t.Helper()
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
-		t.Fatalf("gotime.NewEngine: %v", err)
+		t.Fatalf("watigo.NewEngine: %v", err)
 	}
 	rt, err := runtime.New(runtime.Config{
 		Engine:      e,

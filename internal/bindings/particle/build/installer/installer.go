@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:build/installer@0.1.0"
@@ -62,13 +62,17 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	ResolveAndFetch(ctx context.Context, deps []DepRequest) ([]ResolvedDep, error)
+	ResolveAndFetch(ctx context.Context, deps []DepRequest) component.Result[[]ResolvedDep, InstallerError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ []DepRequest
@@ -77,30 +81,26 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 			er_2 := &er_2v
 			p0_ = make([]DepRequest, n_1)
 			for i_3 := range p0_ {
-				p0_[i_3] = getT0(er_2, nil)
+				p0_[i_3] = getT0(er_2)
 			}
 		}
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).ResolveAndFetch(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).ResolveAndFetch(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ InstallerError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type7, 1)
-			putT4(w_, e_)
+			putT4(w_, res_.Err)
 			w_.EndCase(layout_type7, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type7, 0)
 		{
-			ew_4v := w_.List(layout_type3, len(v0_))
+			ew_4v := w_.List(layout_type3, len(res_.Ok))
 			ew_4 := &ew_4v
-			for _, e_5 := range v0_ {
+			for _, e_5 := range res_.Ok {
 				putT3(ew_4, e_5)
 			}
 		}
@@ -194,7 +194,7 @@ func (ix_ *Instance) ResolveAndFetch(ctx context.Context, deps []DepRequest) ([]
 	r_ := &rv_
 	if c_ := r_.Case(layout_type7); c_ == 1 {
 		var e_ InstallerError
-		e_ = getT4(r_, ix_)
+		e_ = getT4(r_)
 		r_.EndCase(layout_type7, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -206,7 +206,7 @@ func (ix_ *Instance) ResolveAndFetch(ctx context.Context, deps []DepRequest) ([]
 		er_9 := &er_9v
 		v0_ = make([]ResolvedDep, n_8)
 		for i_10 := range v0_ {
-			v0_[i_10] = getT3(er_9, ix_)
+			v0_[i_10] = getT3(er_9)
 		}
 	}
 	r_.EndCase(layout_type7, 0)
@@ -219,7 +219,7 @@ var funcTypes = [...]*types.Func{
 	{Params: []types.Param{{Name: "deps", Type: type5}}, Result: type7},
 }
 
-func getT0(r_ *component.Reader, ix_ *Instance) DepRequest {
+func getT0(r_ *component.Reader) DepRequest {
 	var v_ DepRequest
 	v_.Name = r_.String()
 	v_.VersionRange = r_.String()
@@ -259,7 +259,7 @@ func putT0(w_ *component.Writer, v_ DepRequest) {
 	w_.String(v_.VersionRange)
 }
 
-func getT4(r_ *component.Reader, ix_ *Instance) InstallerError {
+func getT4(r_ *component.Reader) InstallerError {
 	var v_ InstallerError
 	c_ := r_.Case(layout_type4)
 	switch c_ {
@@ -280,7 +280,7 @@ func getT4(r_ *component.Reader, ix_ *Instance) InstallerError {
 	return v_
 }
 
-func getT3(r_ *component.Reader, ix_ *Instance) ResolvedDep {
+func getT3(r_ *component.Reader) ResolvedDep {
 	var v_ ResolvedDep
 	v_.Name = r_.String()
 	v_.Version = r_.String()

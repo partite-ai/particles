@@ -1,7 +1,7 @@
 // Package runtime hosts the particle JS runtime — the QuickJS-based
 // WASM component that executes a particle's tool handlers.
 //
-// A [Runtime] owns the shared host-side state: the gotime engine,
+// A [Runtime] owns the shared host-side state: the watigo engine,
 // the compiled language runtimes, the linker that defines what
 // particles import, and the credentials Manager. Per-particle state
 // — which Store backs the credentials and kv host shims, who
@@ -29,9 +29,9 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/credentials"
 	"github.com/partite-ai/particles/internal/compcache"
@@ -58,7 +58,7 @@ const embeddedJSRuntimePath = "embed/particle-js-runtime.wasm.zst"
 // passed at [Runtime.NewParticle] time.
 type Config struct {
 	// Engine compiles and runs particles. Required.
-	Engine *gotime.Engine
+	Engine *watigo.Engine
 
 	// CacheDir is the directory compiled code is kept in: the
 	// language runtimes and wasm particles, compiled once, load from
@@ -75,9 +75,10 @@ type Config struct {
 	Credentials *credentials.Manager
 
 	// MemoryLimit caps the linear memory each particle may use, in
-	// bytes, across all of its memories. Zero is no limit. A
-	// particle that would grow past it sees the growth fail, which
-	// its language runtime reports as running out of memory.
+	// bytes, across all of its memories. Zero is watigo's default,
+	// watigo.DefaultMemoryBytes (4 GiB). A particle that would grow
+	// past it sees the growth fail, which its language runtime
+	// reports as running out of memory.
 	MemoryLimit uint64
 }
 

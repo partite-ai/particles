@@ -10,7 +10,7 @@ import (
 	"sync"
 	"time"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 
 	gen_typecheck "github.com/partite-ai/particles/internal/bindings/particle/build/typecheck"
 

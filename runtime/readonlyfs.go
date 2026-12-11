@@ -5,7 +5,7 @@ import (
 	"io/fs"
 	"os"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 // readOnlyFS wraps an fs.FS and presents it to wasi:filesystem as a

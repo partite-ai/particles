@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:build/typecheck@0.1.0"
@@ -73,38 +73,38 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	Check(ctx context.Context, opts CheckOptions) ([]Diagnostic, error)
+	Check(ctx context.Context, opts CheckOptions) component.Result[[]Diagnostic, CheckError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ CheckOptions
-		p0_ = getT3(r_, nil)
+		p0_ = getT3(r_)
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).Check(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).Check(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ CheckError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type6, 1)
-			putT4(w_, e_)
+			putT4(w_, res_.Err)
 			w_.EndCase(layout_type6, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type6, 0)
 		{
-			ew_1v := w_.List(layout_type1, len(v0_))
+			ew_1v := w_.List(layout_type1, len(res_.Ok))
 			ew_1 := &ew_1v
-			for _, e_2 := range v0_ {
+			for _, e_2 := range res_.Ok {
 				putT1(ew_1, e_2)
 			}
 		}
@@ -192,7 +192,7 @@ func (ix_ *Instance) Check(ctx context.Context, opts CheckOptions) ([]Diagnostic
 	r_ := &rv_
 	if c_ := r_.Case(layout_type6); c_ == 1 {
 		var e_ CheckError
-		e_ = getT4(r_, ix_)
+		e_ = getT4(r_)
 		r_.EndCase(layout_type6, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -204,7 +204,7 @@ func (ix_ *Instance) Check(ctx context.Context, opts CheckOptions) ([]Diagnostic
 		er_4 := &er_4v
 		v0_ = make([]Diagnostic, n_3)
 		for i_5 := range v0_ {
-			v0_[i_5] = getT1(er_4, ix_)
+			v0_[i_5] = getT1(er_4)
 		}
 	}
 	r_.EndCase(layout_type6, 0)
@@ -217,7 +217,7 @@ var funcTypes = [...]*types.Func{
 	{Params: []types.Param{{Name: "opts", Type: type3}}, Result: type6},
 }
 
-func getT3(r_ *component.Reader, ix_ *Instance) CheckOptions {
+func getT3(r_ *component.Reader) CheckOptions {
 	var v_ CheckOptions
 	{
 		n_6, er_7v := r_.List(layout_String)
@@ -251,7 +251,7 @@ func putT1(w_ *component.Writer, v_ Diagnostic) {
 	w_.String(v_.File)
 	w_.U32(v_.Line)
 	w_.U32(v_.Column)
-	w_.U32(uint32(v_.Severity))
+	w_.Enum(uint32(v_.Severity), 3)
 	w_.U32(v_.Code)
 	w_.String(v_.Message)
 }
@@ -268,7 +268,7 @@ func putT3(w_ *component.Writer, v_ CheckOptions) {
 	w_.String(v_.Target)
 }
 
-func getT4(r_ *component.Reader, ix_ *Instance) CheckError {
+func getT4(r_ *component.Reader) CheckError {
 	var v_ CheckError
 	c_ := r_.Case(layout_type4)
 	switch c_ {
@@ -285,7 +285,7 @@ func getT4(r_ *component.Reader, ix_ *Instance) CheckError {
 	return v_
 }
 
-func getT1(r_ *component.Reader, ix_ *Instance) Diagnostic {
+func getT1(r_ *component.Reader) Diagnostic {
 	var v_ Diagnostic
 	v_.File = r_.String()
 	v_.Line = r_.U32()

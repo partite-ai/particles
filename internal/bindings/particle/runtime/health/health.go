@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:runtime/health@0.1.0"
@@ -67,28 +67,28 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	Ping(ctx context.Context) (PingResult, error)
+	Ping(ctx context.Context) component.Result[PingResult, HealthError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
-		v0_, err_ := get_(h_.Store()).Ping(h_.Context())
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
+		res_ := getImpl_(h_.Store()).Ping(ctx_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ HealthError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type10, 1)
-			putT9(w_, e_)
+			putT9(w_, res_.Err)
 			w_.EndCase(layout_type10, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type10, 0)
-		putT8(w_, v0_)
+		putT8(w_, res_.Ok)
 		w_.EndCase(layout_type10, 0)
 		return w_.Err()
 	}); err_ != nil {
@@ -170,14 +170,14 @@ func (ix_ *Instance) Ping(ctx context.Context) (PingResult, error) {
 	r_ := &rv_
 	if c_ := r_.Case(layout_type10); c_ == 1 {
 		var e_ HealthError
-		e_ = getT9(r_, ix_)
+		e_ = getT9(r_)
 		r_.EndCase(layout_type10, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
 		}
 		return v0_, e_
 	}
-	v0_ = getT8(r_, ix_)
+	v0_ = getT8(r_)
 	r_.EndCase(layout_type10, 0)
 	return v0_, r_.Err()
 }
@@ -203,7 +203,7 @@ func putT9(w_ *component.Writer, v_ HealthError) {
 }
 
 func putT8(w_ *component.Writer, v_ PingResult) {
-	w_.U32(uint32(v_.Status))
+	w_.Enum(uint32(v_.Status), 3)
 	if v_.Message.Some {
 		w_.Case(layout_type0, 1)
 		w_.String(v_.Message.Val)
@@ -222,7 +222,7 @@ func putT8(w_ *component.Writer, v_ PingResult) {
 	}
 }
 
-func getT9(r_ *component.Reader, ix_ *Instance) HealthError {
+func getT9(r_ *component.Reader) HealthError {
 	var v_ HealthError
 	c_ := r_.Case(layout_type9)
 	switch c_ {
@@ -230,14 +230,14 @@ func getT9(r_ *component.Reader, ix_ *Instance) HealthError {
 		v_ = HealthErrorNotImplemented{}
 	case 1:
 		var x_ HealthErrorHandlerError
-		x_.Value = getT6(r_, ix_)
+		x_.Value = getT6(r_)
 		v_ = x_
 	}
 	r_.EndCase(layout_type9, c_)
 	return v_
 }
 
-func getT8(r_ *component.Reader, ix_ *Instance) PingResult {
+func getT8(r_ *component.Reader) PingResult {
 	var v_ PingResult
 	v_.Status = Status(r_.U32())
 	{
@@ -271,7 +271,7 @@ func putT6(w_ *component.Writer, v_ ErrorDetail) {
 	}
 }
 
-func getT6(r_ *component.Reader, ix_ *Instance) ErrorDetail {
+func getT6(r_ *component.Reader) ErrorDetail {
 	var v_ ErrorDetail
 	v_.Message = r_.String()
 	{

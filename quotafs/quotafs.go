@@ -38,7 +38,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 // ErrQuotaExceeded is returned by a write/grow/create op that would
@@ -173,7 +173,7 @@ func (f *quotaFile) Stat() (fs.FileInfo, error) { return f.inner.Stat() }
 func (f *quotaFile) Read(p []byte) (int, error) { return f.inner.Read(p) }
 func (f *quotaFile) Close() error               { return f.inner.Close() }
 
-// Unwrap exposes the inner file so gotime's wasi.As[T] resolves the
+// Unwrap exposes the inner file so watigo's wasi.As[T] resolves the
 // capabilities this wrapper does NOT meter (ReaderAt, Seeker, Syncer)
 // against it directly; the metered ops (Write, WriteAt, Truncate) are
 // implemented here and so take precedence over the unwrap.

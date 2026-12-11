@@ -6,8 +6,8 @@ import (
 	"reflect"
 	"testing"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	gen "github.com/partite-ai/particles/internal/bindings/particle/host/kv"
 )
@@ -61,7 +61,7 @@ func TestNewHost_RejectsNilStore(t *testing.T) {
 
 // Define must accept the generated bindings against a fresh linker.
 func TestDefine(t *testing.T) {
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -71,7 +71,7 @@ func TestDefine(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if err := Define(l, func(*gotime.Store) *Host { return h }); err != nil {
+	if err := Define(l, func(*watigo.Store) *Host { return h }); err != nil {
 		t.Fatalf("Define: %v", err)
 	}
 }
@@ -90,7 +90,7 @@ func TestAdapter_Get_Found(t *testing.T) {
 		},
 	}
 	a := &adapter{store: store}
-	got, err := a.Get(context.Background(), "k1")
+	got, err := res1(a.Get(context.Background(), "k1"))
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -103,7 +103,7 @@ func TestAdapter_Get_Found(t *testing.T) {
 // option<string>::none to the particle as undefined.
 func TestAdapter_Get_NotFound(t *testing.T) {
 	a := &adapter{store: &fakeStore{}}
-	got, err := a.Get(context.Background(), "missing")
+	got, err := res1(a.Get(context.Background(), "missing"))
 	if err != nil {
 		t.Fatalf("Get: %v", err)
 	}
@@ -119,7 +119,7 @@ func TestAdapter_Get_StorageError(t *testing.T) {
 		},
 	}
 	a := &adapter{store: store}
-	_, err := a.Get(context.Background(), "k")
+	_, err := res1(a.Get(context.Background(), "k"))
 	se, ok := err.(gen.KvErrorStorageError)
 	if !ok {
 		t.Fatalf("got %T, want StorageError", err)
@@ -140,7 +140,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 			},
 		}
 		a := &adapter{store: store}
-		if err := a.Set(context.Background(), "k", "v"); err != nil {
+		if err := res0(a.Set(context.Background(), "k", "v")); err != nil {
 			t.Errorf("Set: %v", err)
 		}
 	})
@@ -150,7 +150,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 			setFn: func(_ context.Context, _, _ string) error { return ErrQuotaExceeded },
 		}
 		a := &adapter{store: store}
-		err := a.Set(context.Background(), "k", "v")
+		err := res0(a.Set(context.Background(), "k", "v"))
 		if _, ok := err.(gen.KvErrorQuotaExceeded); !ok {
 			t.Errorf("got %T, want QuotaExceeded", err)
 		}
@@ -165,7 +165,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 			},
 		}
 		a := &adapter{store: store}
-		err := a.Set(context.Background(), "k", "v")
+		err := res0(a.Set(context.Background(), "k", "v"))
 		if _, ok := err.(gen.KvErrorQuotaExceeded); !ok {
 			t.Errorf("got %T, want QuotaExceeded for wrapped sentinel", err)
 		}
@@ -176,7 +176,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 			setFn: func(_ context.Context, _, _ string) error { return errors.New("boom") },
 		}
 		a := &adapter{store: store}
-		err := a.Set(context.Background(), "k", "v")
+		err := res0(a.Set(context.Background(), "k", "v"))
 		se, ok := err.(gen.KvErrorStorageError)
 		if !ok {
 			t.Fatalf("got %T, want StorageError", err)
@@ -191,7 +191,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 		// manifest doesn't declare kv; every operation through
 		// that Store should surface as kv-error::not-declared.
 		a := &adapter{store: NewDeniedTrapStore()}
-		err := a.Set(context.Background(), "k", "v")
+		err := res0(a.Set(context.Background(), "k", "v"))
 		if _, ok := err.(gen.KvErrorNotDeclared); !ok {
 			t.Errorf("got %T, want NotDeclared", err)
 		}
@@ -206,7 +206,7 @@ func TestAdapter_Set_OkAndQuota(t *testing.T) {
 			},
 		}
 		a := &adapter{store: store}
-		err := a.Set(context.Background(), "k", "v")
+		err := res0(a.Set(context.Background(), "k", "v"))
 		if _, ok := err.(gen.KvErrorNotDeclared); !ok {
 			t.Errorf("got %T, want NotDeclared for wrapped sentinel", err)
 		}
@@ -223,7 +223,7 @@ func TestAdapter_Delete(t *testing.T) {
 		},
 	}
 	a := &adapter{store: store}
-	if err := a.Delete(context.Background(), "k"); err != nil {
+	if err := res0(a.Delete(context.Background(), "k")); err != nil {
 		t.Errorf("Delete: %v", err)
 	}
 }
@@ -239,7 +239,7 @@ func TestAdapter_List_Ok(t *testing.T) {
 		},
 	}
 	a := &adapter{store: store}
-	got, err := a.List(context.Background(), "pre")
+	got, err := res1(a.List(context.Background(), "pre"))
 	if err != nil {
 		t.Fatalf("List: %v", err)
 	}
@@ -256,7 +256,7 @@ func TestAdapter_List_NilNormalizedToEmpty(t *testing.T) {
 		listFn: func(_ context.Context, _ string) ([]string, error) { return nil, nil },
 	}
 	a := &adapter{store: store}
-	got, _ := a.List(context.Background(), "")
+	got, _ := res1(a.List(context.Background(), ""))
 	if got == nil {
 		t.Error("expected non-nil empty slice")
 	}
@@ -270,7 +270,7 @@ func TestAdapter_List_StorageError(t *testing.T) {
 		listFn: func(_ context.Context, _ string) ([]string, error) { return nil, errors.New("boom") },
 	}
 	a := &adapter{store: store}
-	_, err := a.List(context.Background(), "")
+	_, err := res1(a.List(context.Background(), ""))
 	if _, ok := err.(gen.KvErrorStorageError); !ok {
 		t.Errorf("got %T, want StorageError", err)
 	}
@@ -287,10 +287,10 @@ func TestAdapter_ScopedByStore(t *testing.T) {
 	a := &adapter{store: storeA}
 	b := &adapter{store: storeB}
 
-	if got, _ := a.Get(context.Background(), "k"); got != component.Some("from-a") {
+	if got, _ := res1(a.Get(context.Background(), "k")); got != component.Some("from-a") {
 		t.Errorf("a got %+v, want Some(from-a)", got)
 	}
-	if got, _ := b.Get(context.Background(), "k"); got.Some {
+	if got, _ := res1(b.Get(context.Background(), "k")); got.Some {
 		t.Errorf("b got %+v, want None", got)
 	}
 }

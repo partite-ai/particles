@@ -5,8 +5,8 @@ import (
 	"fmt"
 	"sync"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	"github.com/partite-ai/particles/internal/compcache"
 )
@@ -48,7 +48,7 @@ func NewLazyComponent(path string) *LazyComponent {
 // `fs`, `e` and `cacheDir` must be the same on every call — they're
 // arguments rather than fields so callers don't have to maintain a
 // circular reference between Components and its lazy cells.
-func (lc *LazyComponent) Get(fs embed.FS, e *gotime.Engine, cacheDir string) (*component.Component, error) {
+func (lc *LazyComponent) Get(fs embed.FS, e *watigo.Engine, cacheDir string) (*component.Component, error) {
 	lc.once.Do(func() {
 		compressed, err := fs.ReadFile(lc.path)
 		if err != nil {

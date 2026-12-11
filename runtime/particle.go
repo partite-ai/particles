@@ -5,13 +5,14 @@ import (
 	"errors"
 	"fmt"
 	"io/fs"
+	"math"
 	"strings"
 	"sync"
 
 	"github.com/google/jsonschema-go/jsonschema"
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/credentials"
 	gen_health "github.com/partite-ai/particles/internal/bindings/particle/runtime/health"
@@ -164,7 +165,7 @@ type Particle struct {
 
 	// store holds the particle's instance and everything it made;
 	// its data is the particle's [particleHost].
-	store *gotime.Store
+	store *watigo.Store
 	inst  *component.Instance
 
 	// ownComp and ownPre are the component a wasm particle compiled
@@ -368,13 +369,13 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	}
 
 	stderr := &stderrTail{}
-	w := wasi.New(wasi.Config{
+	wcfg := wasi.Config{
 		Args:       []string{"particle-runtime"},
 		Env:        wasiEnv,
 		Preopens:   entries,
 		Stderr:     stderr,
 		HTTPClient: httpClient,
-	})
+	}
 
 	// wasi:logging is a JS-runtime-only import: the QuickJS engine
 	// routes console.* through it. The Python runtime writes
@@ -424,20 +425,18 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 		return nil, fmt.Errorf("runtime: build kv host: %w", err)
 	}
 
-	store := gotime.NewStore(r.cfg.Engine, &particleHost{
-		wasi:        w,
-		logging:     &loggingImpl{cb: mirrorLog},
-		credentials: credHost,
-		kv:          kvHost,
-	})
-	// Host calls don't count against a call's CPU budget.
-	store.SetHostCallObserver(hostmeter.Observer{})
-	if r.cfg.MemoryLimit != 0 {
-		if err := store.SetLimits(gotime.Limits{Memory: r.cfg.MemoryLimit}); err != nil {
-			store.Close()
-			return nil, fmt.Errorf("runtime: limit memory: %w", err)
-		}
-	}
+	// MemoryLimit 0 leaves watigo's default.
+	limits := watigo.Limits{MemoryBytes: int(min(r.cfg.MemoryLimit, math.MaxInt))}
+	store := watigo.NewStore(r.cfg.Engine,
+		watigo.WithLocal(particleHosts, &particleHost{
+			logging:     &loggingImpl{cb: mirrorLog},
+			credentials: credHost,
+			kv:          kvHost,
+		}),
+		wasi.WithConfig(wcfg),
+		watigo.WithLimits(limits),
+		// Host calls don't count against a call's CPU budget.
+		watigo.WithHostCallObserver(hostmeter.Observer{}))
 
 	inst, err := pre.Instantiate(ctx, store)
 	if err != nil {

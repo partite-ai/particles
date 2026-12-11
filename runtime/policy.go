@@ -9,8 +9,8 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mpoindexter/gotime/wasi"
-	httptypes "github.com/mpoindexter/gotime/wasi/bindings/wasi/http/types"
+	"github.com/partite-ai/watigo/wasi"
+	httptypes "github.com/partite-ai/watigo/wasi/bindings/wasi/http/types"
 
 	"github.com/partite-ai/particles/credentials"
 )
@@ -102,7 +102,7 @@ func (p *HTTPPolicy) CheckRedirect(req *http.Request, via []*http.Request) error
 }
 
 // httpPolicy is the per-particle wasi.HTTPDoer. It directly
-// implements gotime's `Do(*http.Request) (*http.Response, error)`
+// implements watigo's `Do(*http.Request) (*http.Response, error)`
 // interface and does two jobs in order:
 //
 //  1. Host allow-list check — drop the request with

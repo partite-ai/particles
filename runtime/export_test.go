@@ -3,8 +3,8 @@ package runtime
 import (
 	"testing"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
 
 	"github.com/partite-ai/particles/internal/testcache"
 )
@@ -13,11 +13,11 @@ import (
 func OwnComponentOf(p *Particle) *component.Component { return p.ownComp }
 
 // testEngine returns a new engine for a test.
-func testEngine(t *testing.T) *gotime.Engine {
+func testEngine(t *testing.T) *watigo.Engine {
 	t.Helper()
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
-		t.Fatalf("gotime.NewEngine: %v", err)
+		t.Fatalf("watigo.NewEngine: %v", err)
 	}
 	return e
 }

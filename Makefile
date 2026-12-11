@@ -612,12 +612,12 @@ $(PYTHON_ENGINE_DIR)/engine.json: $(PYTHON_RUNTIME_MAIN_WASM) $(PYTHON_RUNTIME_L
 PARTICLE_LINK_CARGO_TARGET := $(CARGO_TARGET_BASE)/particle-link
 
 # The WASI that particle-link fixes libraries up to import: the WIT of
-# the gotime this module builds with, encoded. Regenerate it when gotime's
+# the watigo this module builds with, encoded. Regenerate it when watigo's
 # WASI version moves: `make particle-link-wit`.
-GOTIME_DIR = $(shell go list -m -f '{{.Dir}}' github.com/mpoindexter/gotime)
+WATIGO_DIR = $(shell go list -m -f '{{.Dir}}' github.com/partite-ai/watigo)
 
 particle-link-wit:
-	wasm-tools component wit --wasm $(GOTIME_DIR)/wasi/wit \
+	wasm-tools component wit --wasm $(WATIGO_DIR)/wasi/wit \
 	  -o components/particle-link/wit/wasi-0.2.12.wasm
 
 particle-link: $(DIST_DIR)/particle-link.wasm

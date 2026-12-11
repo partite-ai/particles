@@ -5,7 +5,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/internal/osmount"
 )

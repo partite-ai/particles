@@ -1,5 +1,5 @@
 // Package components runs the build pipeline's WASM-backed phases on
-// gotime. It owns the lifecycle of the build-time wasm
+// watigo. It owns the lifecycle of the build-time wasm
 // components — deno-npm.wasm, pip-resolve.wasm, particle-typecheck.wasm
 // — and exposes a narrow Go API the build orchestrator drives directly:
 // TypeCheck, ResolveAndFetch, PipResolveAndFetch, ExtractManifest.
@@ -32,9 +32,9 @@ import (
 	"net/http"
 	"sync"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/credentials"
 	gen_logging "github.com/partite-ai/particles/internal/bindings/wasi/logging/logging"
@@ -80,7 +80,7 @@ const (
 // the TypeCheck / ResolveAndFetch / PipResolveAndFetch /
 // ExtractManifest methods, Close when done.
 type Components struct {
-	engine   *gotime.Engine
+	engine   *watigo.Engine
 	cacheDir string
 
 	// linker defines what the phases import: WASI, and a
@@ -121,14 +121,14 @@ func New(ctx context.Context) (*Components, error) {
 // PipResolveAndFetch / ExtractManifest pays for the wasms it touches
 // (and writes their compiled forms to the cache, if configured).
 func NewWithOptions(_ context.Context, opts Options) (*Components, error) {
-	e, err := gotime.NewEngine()
+	e, err := watigo.NewEngine()
 	if err != nil {
 		return nil, fmt.Errorf("components: new engine: %w", err)
 	}
 	l := component.NewLinker(e)
 	err = errors.Join(
-		wasi.Define(l, func(s *gotime.Store) *wasi.WASI { return s.Data().(*wasi.WASI) }),
-		gen_logging.Define(l, func(*gotime.Store) gen_logging.Impl { return discardLog{} }),
+		wasi.Define(l),
+		gen_logging.Define(l, func(*watigo.Store) gen_logging.Impl { return discardLog{} }),
 	)
 	if err != nil {
 		l.Close()
@@ -179,7 +179,7 @@ func (c *Components) Close(_ context.Context) error {
 //
 // A phase that sets no HTTPClient gets the host's network
 // (http.DefaultClient): the resolvers fetch from package registries.
-func (c *Components) instantiate(ctx context.Context, p *phase, cfg wasi.Config, stderr *bytes.Buffer, label string) (*gotime.Store, *component.Instance, error) {
+func (c *Components) instantiate(ctx context.Context, p *phase, cfg wasi.Config, stderr *bytes.Buffer, label string) (*watigo.Store, *component.Instance, error) {
 	p.once.Do(func() {
 		comp, err := p.comp.Get(embeddedWasm, c.engine, c.cacheDir)
 		if err != nil {
@@ -195,7 +195,7 @@ func (c *Components) instantiate(ctx context.Context, p *phase, cfg wasi.Config,
 		cfg.HTTPClient = http.DefaultClient
 	}
 	cfg.Stderr = stderr
-	s := gotime.NewStore(c.engine, wasi.New(cfg))
+	s := watigo.NewStore(c.engine, wasi.WithConfig(cfg))
 	inst, err := p.pre.Instantiate(ctx, s)
 	if err != nil {
 		s.Close()

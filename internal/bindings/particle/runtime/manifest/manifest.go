@@ -18,9 +18,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:runtime/manifest@0.1.0"
@@ -266,28 +266,28 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	GetManifest(ctx context.Context) (ParticleManifest, error)
+	GetManifest(ctx context.Context) component.Result[ParticleManifest, ManifestError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
-		v0_, err_ := get_(h_.Store()).GetManifest(h_.Context())
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
+		res_ := getImpl_(h_.Store()).GetManifest(ctx_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ ManifestError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type43, 1)
-			putT12(w_, e_)
+			putT12(w_, res_.Err)
 			w_.EndCase(layout_type43, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type43, 0)
-		putT42(w_, v0_)
+		putT42(w_, res_.Ok)
 		w_.EndCase(layout_type43, 0)
 		return w_.Err()
 	}); err_ != nil {
@@ -369,14 +369,14 @@ func (ix_ *Instance) GetManifest(ctx context.Context) (ParticleManifest, error) 
 	r_ := &rv_
 	if c_ := r_.Case(layout_type43); c_ == 1 {
 		var e_ ManifestError
-		e_ = getT12(r_, ix_)
+		e_ = getT12(r_)
 		r_.EndCase(layout_type43, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
 		}
 		return v0_, e_
 	}
-	v0_ = getT42(r_, ix_)
+	v0_ = getT42(r_)
 	r_.EndCase(layout_type43, 0)
 	return v0_, r_.Err()
 }
@@ -423,35 +423,35 @@ func putT42(w_ *component.Writer, v_ ParticleManifest) {
 	}
 }
 
-func getT12(r_ *component.Reader, ix_ *Instance) ManifestError {
+func getT12(r_ *component.Reader) ManifestError {
 	var v_ ManifestError
 	c_ := r_.Case(layout_type12)
 	switch c_ {
 	case 0:
 		var x_ ManifestErrorBundleLoadError
-		x_.Value = getT11(r_, ix_)
+		x_.Value = getT11(r_)
 		v_ = x_
 	case 1:
 		var x_ ManifestErrorInvalidManifest
-		x_.Value = getT11(r_, ix_)
+		x_.Value = getT11(r_)
 		v_ = x_
 	}
 	r_.EndCase(layout_type12, c_)
 	return v_
 }
 
-func getT42(r_ *component.Reader, ix_ *Instance) ParticleManifest {
+func getT42(r_ *component.Reader) ParticleManifest {
 	var v_ ParticleManifest
 	v_.Name = r_.String()
 	v_.Description = r_.String()
 	v_.Version = r_.String()
-	v_.Capabilities = getT25(r_, ix_)
+	v_.Capabilities = getT25(r_)
 	{
 		n_5, er_6v := r_.List(layout_type38)
 		er_6 := &er_6v
 		v_.Credentials = make([]CredentialEntry, n_5)
 		for i_7 := range v_.Credentials {
-			v_.Credentials[i_7] = getT38(er_6, ix_)
+			v_.Credentials[i_7] = getT38(er_6)
 		}
 	}
 	{
@@ -459,7 +459,7 @@ func getT42(r_ *component.Reader, ix_ *Instance) ParticleManifest {
 		er_9 := &er_9v
 		v_.Tools = make([]ToolEntry, n_8)
 		for i_10 := range v_.Tools {
-			v_.Tools[i_10] = getT39(er_9, ix_)
+			v_.Tools[i_10] = getT39(er_9)
 		}
 	}
 	return v_
@@ -537,7 +537,7 @@ func putT39(w_ *component.Writer, v_ ToolEntry) {
 	}
 }
 
-func getT11(r_ *component.Reader, ix_ *Instance) ErrorDetail {
+func getT11(r_ *component.Reader) ErrorDetail {
 	var v_ ErrorDetail
 	v_.Message = r_.String()
 	{
@@ -551,13 +551,13 @@ func getT11(r_ *component.Reader, ix_ *Instance) ErrorDetail {
 	return v_
 }
 
-func getT25(r_ *component.Reader, ix_ *Instance) CapabilitySet {
+func getT25(r_ *component.Reader) CapabilitySet {
 	var v_ CapabilitySet
 	{
 		c_16 := r_.Case(layout_type22)
 		if c_16 == 1 {
 			v_.Http.Some = true
-			v_.Http.Val = getT14(r_, ix_)
+			v_.Http.Val = getT14(r_)
 		}
 		r_.EndCase(layout_type22, c_16)
 	}
@@ -565,7 +565,7 @@ func getT25(r_ *component.Reader, ix_ *Instance) CapabilitySet {
 		c_17 := r_.Case(layout_type23)
 		if c_17 == 1 {
 			v_.Filesystem.Some = true
-			v_.Filesystem.Val = getT21(r_, ix_)
+			v_.Filesystem.Val = getT21(r_)
 		}
 		r_.EndCase(layout_type23, c_17)
 	}
@@ -573,14 +573,14 @@ func getT25(r_ *component.Reader, ix_ *Instance) CapabilitySet {
 		c_18 := r_.Case(layout_type24)
 		if c_18 == 1 {
 			v_.Kv.Some = true
-			v_.Kv.Val = getT15(r_, ix_)
+			v_.Kv.Val = getT15(r_)
 		}
 		r_.EndCase(layout_type24, c_18)
 	}
 	return v_
 }
 
-func getT38(r_ *component.Reader, ix_ *Instance) CredentialEntry {
+func getT38(r_ *component.Reader) CredentialEntry {
 	var v_ CredentialEntry
 	v_.Name = r_.String()
 	{
@@ -597,13 +597,13 @@ func getT38(r_ *component.Reader, ix_ *Instance) CredentialEntry {
 		er_23 := &er_23v
 		v_.Methods = make([]CredentialMethodEntry, n_22)
 		for i_24 := range v_.Methods {
-			v_.Methods[i_24] = getT36(er_23, ix_)
+			v_.Methods[i_24] = getT36(er_23)
 		}
 	}
 	return v_
 }
 
-func getT39(r_ *component.Reader, ix_ *Instance) ToolEntry {
+func getT39(r_ *component.Reader) ToolEntry {
 	var v_ ToolEntry
 	v_.Name = r_.String()
 	v_.Description = r_.String()
@@ -656,7 +656,7 @@ func putT36(w_ *component.Writer, v_ CredentialMethodEntry) {
 	putT35(w_, v_.Method)
 }
 
-func getT14(r_ *component.Reader, ix_ *Instance) HttpCapability {
+func getT14(r_ *component.Reader) HttpCapability {
 	var v_ HttpCapability
 	{
 		n_32, er_33v := r_.List(layout_String)
@@ -669,14 +669,14 @@ func getT14(r_ *component.Reader, ix_ *Instance) HttpCapability {
 	return v_
 }
 
-func getT21(r_ *component.Reader, ix_ *Instance) FilesystemCapability {
+func getT21(r_ *component.Reader) FilesystemCapability {
 	var v_ FilesystemCapability
 	{
 		n_35, er_36v := r_.List(layout_type17)
 		er_36 := &er_36v
 		v_.Mounts = make([]MountDecl, n_35)
 		for i_37 := range v_.Mounts {
-			v_.Mounts[i_37] = getT17(er_36, ix_)
+			v_.Mounts[i_37] = getT17(er_36)
 		}
 	}
 	{
@@ -684,23 +684,23 @@ func getT21(r_ *component.Reader, ix_ *Instance) FilesystemCapability {
 		er_39 := &er_39v
 		v_.Temp = make([]TempMountDecl, n_38)
 		for i_40 := range v_.Temp {
-			v_.Temp[i_40] = getT18(er_39, ix_)
+			v_.Temp[i_40] = getT18(er_39)
 		}
 	}
 	return v_
 }
 
-func getT15(r_ *component.Reader, ix_ *Instance) KvCapability {
+func getT15(r_ *component.Reader) KvCapability {
 	var v_ KvCapability
 	v_.Enabled = r_.Bool()
 	return v_
 }
 
-func getT36(r_ *component.Reader, ix_ *Instance) CredentialMethodEntry {
+func getT36(r_ *component.Reader) CredentialMethodEntry {
 	var v_ CredentialMethodEntry
 	v_.Name = r_.String()
 	v_.Description = r_.String()
-	v_.Method = getT35(r_, ix_)
+	v_.Method = getT35(r_)
 	return v_
 }
 
@@ -708,7 +708,7 @@ func putT17(w_ *component.Writer, v_ MountDecl) {
 	w_.String(v_.Name)
 	w_.String(v_.Description)
 	w_.String(v_.Path)
-	w_.U32(uint32(v_.Access))
+	w_.Enum(uint32(v_.Access), 2)
 	w_.Bool(v_.Required)
 }
 
@@ -744,7 +744,7 @@ func putT35(w_ *component.Writer, v_ CredentialMethod) {
 	}
 }
 
-func getT17(r_ *component.Reader, ix_ *Instance) MountDecl {
+func getT17(r_ *component.Reader) MountDecl {
 	var v_ MountDecl
 	v_.Name = r_.String()
 	v_.Description = r_.String()
@@ -754,7 +754,7 @@ func getT17(r_ *component.Reader, ix_ *Instance) MountDecl {
 	return v_
 }
 
-func getT18(r_ *component.Reader, ix_ *Instance) TempMountDecl {
+func getT18(r_ *component.Reader) TempMountDecl {
 	var v_ TempMountDecl
 	v_.Name = r_.String()
 	v_.Description = r_.String()
@@ -763,7 +763,7 @@ func getT18(r_ *component.Reader, ix_ *Instance) TempMountDecl {
 	return v_
 }
 
-func getT35(r_ *component.Reader, ix_ *Instance) CredentialMethod {
+func getT35(r_ *component.Reader) CredentialMethod {
 	var v_ CredentialMethod
 	c_ := r_.Case(layout_type35)
 	switch c_ {
@@ -771,15 +771,15 @@ func getT35(r_ *component.Reader, ix_ *Instance) CredentialMethod {
 		v_ = CredentialMethodBasic{}
 	case 1:
 		var x_ CredentialMethodOauth2
-		x_.Value = getT28(r_, ix_)
+		x_.Value = getT28(r_)
 		v_ = x_
 	case 2:
 		var x_ CredentialMethodApikey
-		x_.Value = getT32(r_, ix_)
+		x_.Value = getT32(r_)
 		v_ = x_
 	case 3:
 		var x_ CredentialMethodSigningKey
-		x_.Value = getT34(r_, ix_)
+		x_.Value = getT34(r_)
 		v_ = x_
 	case 4:
 		v_ = CredentialMethodRaw{}
@@ -793,7 +793,7 @@ func putT28(w_ *component.Writer, v_ Oauth2Method) {
 		ew_41v := w_.List(layout_type26, len(v_.Flows))
 		ew_41 := &ew_41v
 		for _, e_42 := range v_.Flows {
-			ew_41.U32(uint32(e_42))
+			ew_41.Enum(uint32(e_42), 3)
 		}
 	}
 	{
@@ -820,10 +820,10 @@ func putT32(w_ *component.Writer, v_ ApikeyMethod) {
 }
 
 func putT34(w_ *component.Writer, v_ SigningKeyMethod) {
-	w_.U32(uint32(v_.Algorithm))
+	w_.Enum(uint32(v_.Algorithm), 2)
 }
 
-func getT28(r_ *component.Reader, ix_ *Instance) Oauth2Method {
+func getT28(r_ *component.Reader) Oauth2Method {
 	var v_ Oauth2Method
 	{
 		n_45, er_46v := r_.List(layout_type26)
@@ -847,27 +847,27 @@ func getT28(r_ *component.Reader, ix_ *Instance) Oauth2Method {
 	return v_
 }
 
-func getT32(r_ *component.Reader, ix_ *Instance) ApikeyMethod {
+func getT32(r_ *component.Reader) ApikeyMethod {
 	var v_ ApikeyMethod
 	{
 		c_51 := r_.Case(layout_type31)
 		if c_51 == 1 {
 			v_.Location.Some = true
-			v_.Location.Val = getT30(r_, ix_)
+			v_.Location.Val = getT30(r_)
 		}
 		r_.EndCase(layout_type31, c_51)
 	}
 	return v_
 }
 
-func getT34(r_ *component.Reader, ix_ *Instance) SigningKeyMethod {
+func getT34(r_ *component.Reader) SigningKeyMethod {
 	var v_ SigningKeyMethod
 	v_.Algorithm = SigningAlgorithm(r_.U32())
 	return v_
 }
 
 func putT30(w_ *component.Writer, v_ ApikeyLocation) {
-	w_.U32(uint32(v_.Kind))
+	w_.Enum(uint32(v_.Kind), 3)
 	if v_.Name.Some {
 		w_.Case(layout_type0, 1)
 		w_.String(v_.Name.Val)
@@ -886,7 +886,7 @@ func putT30(w_ *component.Writer, v_ ApikeyLocation) {
 	}
 }
 
-func getT30(r_ *component.Reader, ix_ *Instance) ApikeyLocation {
+func getT30(r_ *component.Reader) ApikeyLocation {
 	var v_ ApikeyLocation
 	v_.Kind = ApikeyLocationKind(r_.U32())
 	{

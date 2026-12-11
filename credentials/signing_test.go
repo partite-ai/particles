@@ -25,7 +25,7 @@ func TestSigningAdapter_Sign_HMACSHA256(t *testing.T) {
 	a := &signingAdapter{store: store}
 
 	data := []byte("hello world")
-	sig, err := a.Sign(context.Background(), "webhook", data)
+	sig, err := res1(a.Sign(context.Background(), "webhook", data))
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -49,7 +49,7 @@ func TestSigningAdapter_Sign_HMACSHA512(t *testing.T) {
 	a := &signingAdapter{store: store}
 
 	data := []byte("payload")
-	sig, err := a.Sign(context.Background(), "longer", data)
+	sig, err := res1(a.Sign(context.Background(), "longer", data))
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -79,12 +79,12 @@ func TestSigningAdapter_Verify_RoundTrip(t *testing.T) {
 	a := &signingAdapter{store: store}
 
 	data := []byte("contents")
-	signature, err := a.Sign(context.Background(), "x", data)
+	signature, err := res1(a.Sign(context.Background(), "x", data))
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
 
-	valid, err := a.Verify(context.Background(), "x", data, signature)
+	valid, err := res1(a.Verify(context.Background(), "x", data, signature))
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
@@ -101,7 +101,7 @@ func TestSigningAdapter_Verify_MismatchReturnsFalse(t *testing.T) {
 	)
 	a := &signingAdapter{store: store}
 
-	valid, err := a.Verify(context.Background(), "x", []byte("contents"), []byte("not the right signature"))
+	valid, err := res1(a.Verify(context.Background(), "x", []byte("contents"), []byte("not the right signature")))
 	if err != nil {
 		t.Fatalf("Verify: %v", err)
 	}
@@ -120,7 +120,7 @@ func TestSigningAdapter_Verify_LengthMismatchReturnsFalse(t *testing.T) {
 	)
 	a := &signingAdapter{store: store}
 
-	valid, err := a.Verify(context.Background(), "x", []byte("data"), []byte{0x00, 0x01})
+	valid, err := res1(a.Verify(context.Background(), "x", []byte("data"), []byte{0x00, 0x01}))
 	if err != nil {
 		t.Fatalf("Verify: got error %v, want Ok(false)", err)
 	}
@@ -135,7 +135,7 @@ func TestSigningAdapter_Verify_LengthMismatchReturnsFalse(t *testing.T) {
 
 func TestSigningAdapter_NotConfigured_NoEntry(t *testing.T) {
 	a := &signingAdapter{store: &fakeStore{}}
-	_, err := a.Sign(context.Background(), "missing", []byte("d"))
+	_, err := res1(a.Sign(context.Background(), "missing", []byte("d")))
 	if _, ok := err.(gen.SigningErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -150,13 +150,13 @@ func TestSigningAdapter_NotSigningKey(t *testing.T) {
 	)
 	a := &signingAdapter{store: store}
 
-	_, err := a.Sign(context.Background(), "x", []byte("d"))
+	_, err := res1(a.Sign(context.Background(), "x", []byte("d")))
 	if _, ok := err.(gen.SigningErrorNotSigningKey); !ok {
 		t.Errorf("got %T, want NotSigningKey", err)
 	}
 
 	// Verify path same.
-	_, err = a.Verify(context.Background(), "x", []byte("d"), []byte("s"))
+	_, err = res1(a.Verify(context.Background(), "x", []byte("d"), []byte("s")))
 	if _, ok := err.(gen.SigningErrorNotSigningKey); !ok {
 		t.Errorf("Verify: got %T, want NotSigningKey", err)
 	}
@@ -170,7 +170,7 @@ func TestSigningAdapter_InvalidInput_UnsupportedAlgorithm(t *testing.T) {
 	)
 	a := &signingAdapter{store: store}
 
-	_, err := a.Sign(context.Background(), "x", []byte("d"))
+	_, err := res1(a.Sign(context.Background(), "x", []byte("d")))
 	tm, ok := err.(gen.SigningErrorInvalidInput)
 	if !ok {
 		t.Fatalf("got %T, want InvalidInput", err)
@@ -189,7 +189,7 @@ func TestSigningAdapter_NotConfigured_KeyMissing(t *testing.T) {
 	)
 	a := &signingAdapter{store: store}
 
-	_, err := a.Sign(context.Background(), "x", []byte("d"))
+	_, err := res1(a.Sign(context.Background(), "x", []byte("d")))
 	if _, ok := err.(gen.SigningErrorNotConfigured); !ok {
 		t.Errorf("got %T, want NotConfigured", err)
 	}
@@ -211,11 +211,11 @@ func TestSigningAdapter_Sign_Deterministic(t *testing.T) {
 	a := &signingAdapter{store: store}
 
 	data := []byte("identical bytes")
-	a1, err := a.Sign(context.Background(), "x", data)
+	a1, err := res1(a.Sign(context.Background(), "x", data))
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
-	a2, err := a.Sign(context.Background(), "x", data)
+	a2, err := res1(a.Sign(context.Background(), "x", data))
 	if err != nil {
 		t.Fatalf("Sign: %v", err)
 	}
@@ -242,11 +242,11 @@ func TestSigningAdapter_ScopedByStore(t *testing.T) {
 	json := &signingAdapter{store: storeJ}
 
 	data := []byte("hello")
-	sigY, err := yaml.Sign(context.Background(), "k", data)
+	sigY, err := res1(yaml.Sign(context.Background(), "k", data))
 	if err != nil {
 		t.Fatalf("Sign (yaml): %v", err)
 	}
-	sigJ, err := json.Sign(context.Background(), "k", data)
+	sigJ, err := res1(json.Sign(context.Background(), "k", data))
 	if err != nil {
 		t.Fatalf("Sign (json): %v", err)
 	}

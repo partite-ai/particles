@@ -7,9 +7,9 @@ import (
 	"errors"
 	"fmt"
 
-	"github.com/mpoindexter/gotime"
-	"github.com/mpoindexter/gotime/component"
-	"github.com/mpoindexter/gotime/component/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/component/types"
 )
 
 const iface_ = "particle:host/kv@0.1.0"
@@ -44,18 +44,22 @@ func init() {
 // Impl is what a Go implementation of the interface provides. Resources'
 // methods are on their own Impl interfaces. Panicking traps the guest.
 type Impl interface {
-	Delete(ctx context.Context, key string) error
-	Get(ctx context.Context, key string) (component.Option[string], error)
+	Delete(ctx context.Context, key string) component.Result[struct{}, KvError]
+	Get(ctx context.Context, key string) component.Result[component.Option[string], KvError]
 	// `list` is a WIT reserved keyword; escape with `%` (still callable as
 	// `list` from JS — the camelCase mapping strips the prefix).
-	List(ctx context.Context, prefix string) ([]string, error)
-	Set(ctx context.Context, key string, value string) error
+	List(ctx context.Context, prefix string) component.Result[[]string, KvError]
+	Set(ctx context.Context, key string, value string) component.Result[struct{}, KvError]
 }
 
 // Define defines the interface in l, implemented in Go. get returns the
-// implementation for a store.
-func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
-	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(h_ *component.HostCall) error {
+// implementation for a store, such as a watigo.Local's Get.
+func Define[I_ Impl](l_ *component.Linker, get_ func(*watigo.Store) I_) error {
+	getImpl_, ok_ := any(get_).(func(*watigo.Store) Impl)
+	if !ok_ {
+		getImpl_ = func(s_ *watigo.Store) Impl { return get_(s_) }
+	}
+	if err_ := l_.DefineFunc(iface_, funcNames[0], funcTypes[0], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -63,16 +67,12 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		err_ := get_(h_.Store()).Delete(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).Delete(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ KvError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type16, 1)
-			putT14(w_, e_)
+			putT14(w_, res_.Err)
 			w_.EndCase(layout_type16, 1)
 			return w_.Err()
 		}
@@ -82,7 +82,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[1], funcTypes[1], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -90,23 +90,19 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).Get(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).Get(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ KvError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type15, 1)
-			putT14(w_, e_)
+			putT14(w_, res_.Err)
 			w_.EndCase(layout_type15, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type15, 0)
-		if v0_.Some {
+		if res_.Ok.Some {
 			w_.Case(layout_type2, 1)
-			w_.String(v0_.Val)
+			w_.String(res_.Ok.Val)
 			w_.EndCase(layout_type2, 1)
 		} else {
 			w_.Case(layout_type2, 0)
@@ -117,7 +113,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[2], funcTypes[2], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[2], funcTypes[2], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -125,24 +121,20 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		v0_, err_ := get_(h_.Store()).List(h_.Context(), p0_)
+		res_ := getImpl_(h_.Store()).List(ctx_, p0_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ KvError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type18, 1)
-			putT14(w_, e_)
+			putT14(w_, res_.Err)
 			w_.EndCase(layout_type18, 1)
 			return w_.Err()
 		}
 		w_.Case(layout_type18, 0)
 		{
-			ew_1v := w_.List(layout_String, len(v0_))
+			ew_1v := w_.List(layout_String, len(res_.Ok))
 			ew_1 := &ew_1v
-			for _, e_2 := range v0_ {
+			for _, e_2 := range res_.Ok {
 				ew_1.String(e_2)
 			}
 		}
@@ -151,7 +143,7 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 	}); err_ != nil {
 		return err_
 	}
-	if err_ := l_.DefineFunc(iface_, funcNames[3], funcTypes[3], func(h_ *component.HostCall) error {
+	if err_ := l_.DefineFunc(iface_, funcNames[3], funcTypes[3], func(ctx_ context.Context, h_ *component.HostCall) error {
 		rv_ := h_.Args()
 		r_ := &rv_
 		var p0_ string
@@ -161,16 +153,12 @@ func Define(l_ *component.Linker, get_ func(*gotime.Store) Impl) error {
 		if err_ := r_.Err(); err_ != nil {
 			return err_
 		}
-		err_ := get_(h_.Store()).Set(h_.Context(), p0_, p1_)
+		res_ := getImpl_(h_.Store()).Set(ctx_, p0_, p1_)
 		wv_ := h_.Results()
 		w_ := &wv_
-		if err_ != nil {
-			var e_ KvError
-			if !errors.As(err_, &e_) {
-				return err_
-			}
+		if res_.IsErr {
 			w_.Case(layout_type16, 1)
-			putT14(w_, e_)
+			putT14(w_, res_.Err)
 			w_.EndCase(layout_type16, 1)
 			return w_.Err()
 		}
@@ -258,7 +246,7 @@ func (ix_ *Instance) Delete(ctx context.Context, key string) error {
 	r_ := &rv_
 	if c_ := r_.Case(layout_type16); c_ == 1 {
 		var e_ KvError
-		e_ = getT14(r_, ix_)
+		e_ = getT14(r_)
 		r_.EndCase(layout_type16, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return err_
@@ -285,7 +273,7 @@ func (ix_ *Instance) Get(ctx context.Context, key string) (component.Option[stri
 	r_ := &rv_
 	if c_ := r_.Case(layout_type15); c_ == 1 {
 		var e_ KvError
-		e_ = getT14(r_, ix_)
+		e_ = getT14(r_)
 		r_.EndCase(layout_type15, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -322,7 +310,7 @@ func (ix_ *Instance) List(ctx context.Context, prefix string) ([]string, error) 
 	r_ := &rv_
 	if c_ := r_.Case(layout_type18); c_ == 1 {
 		var e_ KvError
-		e_ = getT14(r_, ix_)
+		e_ = getT14(r_)
 		r_.EndCase(layout_type18, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return v0_, err_
@@ -357,7 +345,7 @@ func (ix_ *Instance) Set(ctx context.Context, key string, value string) error {
 	r_ := &rv_
 	if c_ := r_.Case(layout_type16); c_ == 1 {
 		var e_ KvError
-		e_ = getT14(r_, ix_)
+		e_ = getT14(r_)
 		r_.EndCase(layout_type16, c_)
 		if err_ := r_.Err(); err_ != nil {
 			return err_
@@ -394,7 +382,7 @@ func putT14(w_ *component.Writer, v_ KvError) {
 	}
 }
 
-func getT14(r_ *component.Reader, ix_ *Instance) KvError {
+func getT14(r_ *component.Reader) KvError {
 	var v_ KvError
 	c_ := r_.Case(layout_type14)
 	switch c_ {

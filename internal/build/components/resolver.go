@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/mpoindexter/gotime/wasi"
+	"github.com/partite-ai/watigo/wasi"
 
 	gen_installer "github.com/partite-ai/particles/internal/bindings/particle/build/installer"
 	"github.com/partite-ai/particles/internal/importscan"
