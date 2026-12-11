@@ -205,19 +205,20 @@ Particles are in active development. On the roadmap:
 
 ## Building the project
 
-The `particle` binary embeds five WebAssembly components: three build-pipeline helpers (npm resolution, pip resolution, TypeScript type-check) and two runtimes (JS via QuickJS, Python via CPython). To rebuild the components you'll need:
+The `particle` binary embeds five WebAssembly components: three build-pipeline helpers (npm resolution, pip resolution, TypeScript type-check) and two runtimes (JS via QuickJS, Python via CPython). The built components are committed, so a plain `go build` needs none of this; to rebuild them (Linux or macOS, x86_64 or arm64) you'll need:
 
 - Go 1.26+
-- Rust + the `wasm32-wasip2` target
-- [`wasm-rquickjs`](https://github.com/wasm-rquickjs/wasm-rquickjs) (JS runtime + typecheck)
-- The [WASI SDK](https://github.com/WebAssembly/wasi-sdk) at `/opt/wasi-sdk` (override with `WASI_SDK_PATH`) — `make python-lib` builds CPython 3.14 from source into a `wasm32-wasip2` library against its clang + sysroot, which the Python runtime component links in
-- A host C toolchain + `make` (the CPython build also compiles a native host interpreter to bootstrap the cross-build)
+- [rustup](https://rustup.rs) — the Makefile installs the toolchains and `wasm32-wasip2` target it needs
 - Node + npm (the typecheck wasm bundles the TypeScript compiler)
+- `curl`, `make`, and a host C toolchain (`make python-lib` compiles a native CPython to bootstrap the cross-build)
 
-You may find the included devcontainer useful.
+Everything else is pinned in the `Makefile` and downloaded into `~/.cache/particle` on first use (`make tools` fetches it up front): the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), [`wasm-rquickjs`](https://github.com/wasm-rquickjs/wasm-rquickjs), `wasm-tools`, `esbuild`, and the CPython 3.15 source, which `make python-lib` builds into a `wasm32-wasip2` library for the Python runtime. Set `PARTICLE_CACHE` to put that cache elsewhere, or pass `WASI_SDK_PATH=<dir>` to use a WASI SDK you already have.
+
+The included devcontainer works too, but isn't required.
 
 ```sh
-make            # builds every wasm component and copies them into the embed dirs
+make                  # builds every wasm component into dist/
+make embed runtime-embed   # ...and copies them into the go:embed dirs
 go build -o particle ./cmd/particle
 ```
 

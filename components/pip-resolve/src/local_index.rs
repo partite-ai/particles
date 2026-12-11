@@ -45,7 +45,10 @@ impl LocalIndex {
     /// the network sources). Individual files that don't parse as
     /// wheels are skipped; a wheel we *do* recognize but can't read
     /// METADATA from is fatal, so a corrupt drop-in is surfaced.
-    pub fn load() -> Result<LocalIndex, Error> {
+    /// Wheels built for another CPython ABI than the engine's
+    /// (3.`python_minor`) are skipped, so a dir holding builds for
+    /// several Python versions yields the one that loads.
+    pub fn load(python_minor: u32) -> Result<LocalIndex, Error> {
         let mut idx = LocalIndex::default();
         let entries = match std::fs::read_dir(WHEELS_DIR) {
             Ok(entries) => entries,
@@ -69,7 +72,9 @@ impl LocalIndex {
             let Some(filename) = path.file_name().and_then(|s| s.to_str()) else {
                 continue;
             };
-            if !filename.ends_with(".whl") {
+            if !filename.ends_with(".whl")
+                || !crate::wheel_tag::is_compatible_host_wheel(filename, python_minor)
+            {
                 continue;
             }
             let Some((raw_name, version)) = parse_wheel_filename(filename) else {

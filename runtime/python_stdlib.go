@@ -8,11 +8,11 @@ import (
 )
 
 // embeddedPythonStdlibPath is the go:embed-rooted path to the zip
-// archive of CPython 3.14's `install/lib/python3.14/` directory.
+// archive of CPython 3.15's `install/lib/python3.15/` directory.
 // Built by the `python-stdlib-zip` Makefile target; the host mounts
 // the zip's contents as a wasi preopen for the python runtime so
-// the runtime sees /usr/local/lib/python3.14/... at startup.
-const embeddedPythonStdlibPath = "embed/python3.14-stdlib.zip"
+// the runtime sees /usr/local/lib/python3.15/... at startup.
+const embeddedPythonStdlibPath = "embed/python3.15-stdlib.zip"
 
 func pythonStdlibFS() (fs.FS, error) {
 	b, err := embeddedRuntime.ReadFile(embeddedPythonStdlibPath)
@@ -38,7 +38,7 @@ const embeddedPythonBootstrapPath = "embed/python-runtime-bootstrap.zip"
 // the stdlib FS at. Kept as a constant so the env var below stays
 // in lock-step with the mount layout in particle.go / the smoke
 // test if either ever changes.
-const pythonStdlibMountPath = "usr/local/lib/python3.14"
+const pythonStdlibMountPath = "usr/local/lib/python3.15"
 
 // pythonBootstrapFS opens the runtime-side bootstrap zip as an
 // fs.FS rooted at the bootstrap dir's top (bootstrap.py +

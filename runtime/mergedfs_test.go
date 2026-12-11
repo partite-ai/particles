@@ -19,7 +19,7 @@ func TestMountedFS_Routes(t *testing.T) {
 		"bundle.py": {Data: []byte("user-bundle")},
 	}
 	m := newMountedFS(map[string]fs.FS{
-		"usr/local/lib/python3.14": stdlib,
+		"usr/local/lib/python3.15": stdlib,
 		"particle":                 bundle,
 	})
 
@@ -27,8 +27,8 @@ func TestMountedFS_Routes(t *testing.T) {
 		path string
 		want string
 	}{
-		{"usr/local/lib/python3.14/encodings/__init__.py", "stdlib-encodings"},
-		{"usr/local/lib/python3.14/json/__init__.py", "stdlib-json"},
+		{"usr/local/lib/python3.15/encodings/__init__.py", "stdlib-encodings"},
+		{"usr/local/lib/python3.15/json/__init__.py", "stdlib-json"},
 		{"particle/bundle.py", "user-bundle"},
 	}
 	for _, tc := range cases {
@@ -54,7 +54,7 @@ func TestMountedFS_Routes(t *testing.T) {
 // stat's `/usr`, `/usr/local`, etc. on its way down to the stdlib.
 func TestMountedFS_SyntheticDirs(t *testing.T) {
 	m := newMountedFS(map[string]fs.FS{
-		"usr/local/lib/python3.14": fstest.MapFS{"encodings/__init__.py": {Data: []byte("x")}},
+		"usr/local/lib/python3.15": fstest.MapFS{"encodings/__init__.py": {Data: []byte("x")}},
 		"particle":                 fstest.MapFS{"bundle.py": {Data: []byte("y")}},
 	})
 
@@ -65,7 +65,7 @@ func TestMountedFS_SyntheticDirs(t *testing.T) {
 		{".", []string{"particle", "usr"}},
 		{"usr", []string{"local"}},
 		{"usr/local", []string{"lib"}},
-		{"usr/local/lib", []string{"python3.14"}},
+		{"usr/local/lib", []string{"python3.15"}},
 	}
 	for _, tc := range cases {
 		t.Run(tc.path, func(t *testing.T) {

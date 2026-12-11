@@ -68,12 +68,14 @@ type PipResolveResult struct {
 //     https://partite-ai.github.io/particle-python-wheels/ — a PEP
 //     503 simple repo that ships wasm-cross-compiled builds of
 //     packages whose PyPI wheels are all platform-tagged
-//     (cryptography, cffi, …). Any wheel published there is accepted
-//     host-vouched, bypassing the pure-Python wheel filter.
+//     (cryptography, cffi, …). A wheel published there is accepted
+//     host-vouched, bypassing the pure-Python wheel filter, as long
+//     as its ABI tag fits the engine's Python.
 //  2. PyPI's pure-Python (`*-none-any.whl`) wheel.
 //
-// `pythonVersion` is informational for v1 (the component doesn't yet
-// evaluate environment markers); reserved for future use.
+// `pythonVersion` is the engine's CPython, as "3.15": it picks which
+// particle-index builds can load (cp315 or abi3 up to cp315). The
+// component doesn't evaluate environment markers against it yet.
 //
 // Failure modes are surfaced as typed errors via decodePipError:
 // network failures talking to PyPI / the particle index, malformed

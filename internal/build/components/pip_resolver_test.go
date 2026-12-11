@@ -31,7 +31,7 @@ func TestPipResolve_Live_Idna(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	res, err := c.PipResolveAndFetch(ctx, []string{"idna>=3"}, "3.12")
+	res, err := c.PipResolveAndFetch(ctx, []string{"idna>=3"}, "3.15")
 	if err != nil {
 		t.Fatalf("PipResolveAndFetch: %v\nstderr: %s", err, stderr(res))
 	}
@@ -73,7 +73,7 @@ func TestPipResolve_Live_Httpx_Transitives(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	res, err := c.PipResolveAndFetch(ctx, []string{"httpx>=0.27"}, "3.12")
+	res, err := c.PipResolveAndFetch(ctx, []string{"httpx>=0.27"}, "3.15")
 	if err != nil {
 		t.Fatalf("PipResolveAndFetch: %v\nstderr: %s", err, stderr(res))
 	}
@@ -116,7 +116,7 @@ func TestPipResolve_Live_RejectsCompiledOnly(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	_, err = c.PipResolveAndFetch(ctx, []string{"lxml"}, "3.12")
+	_, err = c.PipResolveAndFetch(ctx, []string{"lxml"}, "3.15")
 	if err == nil {
 		t.Fatal("expected no-pure-python-wheel error, got nil")
 	}
@@ -149,7 +149,7 @@ func TestPipResolve_Live_PubgrubBacktrack(t *testing.T) {
 	// at idna (and also at anyio + sniffio). If pubgrub picks
 	// per-package without unifying, we'd see idna appear twice or
 	// the resolution would fail.
-	res, err := c.PipResolveAndFetch(ctx, []string{"httpx>=0.27", "requests>=2.31"}, "3.12")
+	res, err := c.PipResolveAndFetch(ctx, []string{"httpx>=0.27", "requests>=2.31"}, "3.15")
 	if err != nil {
 		t.Fatalf("PipResolveAndFetch: %v\nstderr: %s", err, stderr(res))
 	}
@@ -195,7 +195,7 @@ func TestPipResolve_LocalWheelDir_LocalOnlyPackage(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	res, err := c.PipResolveAndFetch(ctx, []string{"particle-localtest-pkg"}, "3.12")
+	res, err := c.PipResolveAndFetch(ctx, []string{"particle-localtest-pkg"}, "3.15")
 	if err != nil {
 		t.Fatalf("PipResolveAndFetch: %v\nstderr: %s", err, stderr(res))
 	}
@@ -239,7 +239,7 @@ func TestPipResolve_LocalWheelDir_PreferredOverPyPI(t *testing.T) {
 	}
 	defer c.Close(ctx)
 
-	res, err := c.PipResolveAndFetch(ctx, []string{"idna"}, "3.12")
+	res, err := c.PipResolveAndFetch(ctx, []string{"idna"}, "3.15")
 	if err != nil {
 		t.Fatalf("PipResolveAndFetch: %v\nstderr: %s", err, stderr(res))
 	}

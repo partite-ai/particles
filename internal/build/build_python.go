@@ -203,12 +203,11 @@ func summarizeWheels(wheels []components.PipResolvedWheel, limit int) string {
 	return strings.Join(parts, ", ")
 }
 
-// pythonRuntimeVersion is the CPython version of the Python engine. Threaded into the
-// resolver only as a hint — the resolver doesn't yet evaluate
-// environment markers based on it (see components/pip-resolve), so
-// it's informational for now. Keep in sync with the
-// `componentize-py python install 3.12` line in the Dockerfile.
-const pythonRuntimeVersion = "3.12"
+// pythonRuntimeVersion is the CPython version (major.minor) of the
+// Python engine. The resolver keeps only particle-index wheels built
+// for its ABI; it doesn't evaluate environment markers against it yet.
+// Keep in sync with PYTHON_VERSION in the Makefile.
+const pythonRuntimeVersion = "3.15"
 
 // -----------------------------------------------------------------------------
 // Artifact assembly helpers

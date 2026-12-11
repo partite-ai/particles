@@ -5,7 +5,7 @@ particle, picked by the manifest's `runtime` field, each zstd-compressed:
 
   - `particle-js-runtime.wasm` — QuickJS via wasm-rquickjs
   - `python-engine/` — CPython, as the modules a particle's native
-    libraries link with (main.wasm, libpython3.14.so, libc.so, libffi.so,
+    libraries link with (main.wasm, libpython3.15.so, libc.so, libffi.so,
     wasi-emulated-*) and `engine.json`, which lists them
 
 and `particle-link.wasm`, which links the Python engine with a

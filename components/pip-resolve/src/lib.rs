@@ -44,8 +44,13 @@ export!(Component);
 
 async fn resolve_and_fetch_async(
     reqs: Vec<PipRequest>,
-    _python_version: String,
+    python_version: String,
 ) -> Result<Vec<ResolvedWheel>, PipError> {
+    let python_minor = wheel_tag::python_minor(&python_version).ok_or_else(|| {
+        PipError::ResolutionError(format!(
+            "invalid python version {python_version:?}: want e.g. \"3.15\""
+        ))
+    })?;
     let requirements: Vec<pep508_rs::Requirement> = reqs
         .into_iter()
         .map(|r| {
@@ -58,7 +63,7 @@ async fn resolve_and_fetch_async(
         })
         .collect::<Result<_, _>>()?;
 
-    let resolved = resolver::resolve(&requirements).await?;
+    let resolved = resolver::resolve(&requirements, python_minor).await?;
     let wheels = resolver::fetch_all(&resolved).await?;
     Ok(wheels)
 }

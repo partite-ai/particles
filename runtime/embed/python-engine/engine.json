@@ -1,7 +1,7 @@
 {
   "main": "main.wasm",
   "libraries": [
-    {"name": "libpython3.14.so", "file": "libpython3.14.so"},
+    {"name": "libpython3.15.so", "file": "libpython3.15.so"},
     {"name": "libc.so", "file": "libc.so"},
     {"name": "libffi.so", "file": "libffi.so"},
     {"name": "libwasi-emulated-signal.so", "file": "libwasi-emulated-signal.so"},

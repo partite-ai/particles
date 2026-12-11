@@ -23,16 +23,16 @@ are not themselves redistributed.
 |---|---|
 | `particle` Go binary (shipped) | Go stdlib + every module in `go.mod` (direct + indirect) |
 | `runtime/embed/particle-js-runtime.wasm.zst` (shipped) | QuickJS, wasm-rquickjs runtime, Rust libstd, wit-bindgen runtime, our TS shim |
-| `runtime/embed/python-engine/` (shipped) | The Python engine's modules: CPython 3.14 (dicej fork) and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
+| `runtime/embed/python-engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, PyO3, Rust libstd, wit-bindgen runtime, our Rust shim, our libffi stub |
 | `runtime/embed/particle-link.wasm.zst` (shipped) | wit-component (including the libdl.so it links into every Python particle), wit-parser, wasmparser, wasm-encoder + transitive Rust crates, Rust libstd, our particle-link |
-| `runtime/embed/python3.14-stdlib.zip` (shipped) | CPython 3.14 standard library bytecode |
+| `runtime/embed/python3.15-stdlib.zip` (shipped) | CPython 3.15 standard library bytecode |
 | `runtime/embed/python-runtime-bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
 | `internal/build/components/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
 | `internal/build/components/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
 | `internal/build/components/embed/particle-typecheck.wasm.zst` (shipped) | TypeScript compiler, QuickJS, wasm-rquickjs |
 | `cmd/particle/winstub/*/trampoline.exe.zst` (shipped) | Rust no_std stub + windows-sys (adapted from posy + uv) |
 | `internal/nodebuiltins/vendored/punycode/` (shipped) | Vendored npm `punycode` package |
-| esbuild CLI, wasm-tools, wasi-sdk, wasm-rquickjs, componentize-py | build-time only — not redistributed |
+| esbuild CLI, wasm-tools, wasi-sdk, wasm-rquickjs | build-time only — not redistributed |
 
 ---
 
@@ -81,24 +81,23 @@ text in `licenses/BSD-3-Clause.txt` covers it.
 
 ---
 
-## 3. CPython 3.14 and its bundled dependencies (in `python-engine/` and `python3.14-stdlib.zip`)
+## 3. CPython 3.15 and its bundled dependencies (in `python-engine/` and `python3.15-stdlib.zip`)
 
-CPython 3.14 is redistributed as a fork (`github.com/dicej/cpython` at
-commit `0e13686da8bb881b059d35e23c32bcd2e6440099`) compiled to
-`wasm32-wasip2`. The full text of the PSF License Agreement v2 and
+CPython 3.15.3 is redistributed as the unmodified python.org source
+release, compiled to `wasm32-wasip2`. The full text of the PSF License Agreement v2 and
 the "Licenses and Acknowledgements for Incorporated Software" section
 (covering HACL\*, mpdecimal, expat, zlib, SQLite, and others) is in
 `licenses/CPython-PSF-and-incorporated.txt`. That single file
 satisfies the attribution requirements for every C component listed
 below.
 
-Note for downstream: this is a **modified** CPython distribution
-(the dicej fork carries patches for wasm-component-model support).
-PSF License Agreement section 3 requires we mention this.
+The source is not patched: the build only configures it (see
+`python-lib` in the `Makefile`), adds SQLite and zlib, and links the
+result as a shared library.
 
 | Component | Version / commit | License | Where to look |
 |---|---|---|---|
-| CPython 3.14 (dicej fork) | `0e13686da8bb881b059d35e23c32bcd2e6440099` | PSF License Agreement v2 | `licenses/CPython-PSF-and-incorporated.txt` (section B) |
+| CPython | 3.15.3 | PSF License Agreement v2 | `licenses/CPython-PSF-and-incorporated.txt` (section B) |
 | HACL\* hash primitives | bundled with CPython | Apache-2.0 | `licenses/CPython-PSF-and-incorporated.txt` (section C) + `licenses/Apache-2.0.txt` |
 | libmpdec | bundled with CPython | BSD-2-Clause | `licenses/CPython-PSF-and-incorporated.txt` (section C) + `licenses/BSD-2-Clause.txt` |
 | Expat XML parser | bundled with CPython | MIT | `licenses/CPython-PSF-and-incorporated.txt` (section C) + `licenses/MIT.txt` |
@@ -263,7 +262,7 @@ Available under `licenses/`:
 - `Apache-2.0-with-LLVM-exception.txt` — the LLVM Exception text (used in addition to `Apache-2.0.txt`)
 - `BSD-2-Clause.txt` — canonical BSD 2-Clause text
 - `BSD-3-Clause.txt` — canonical BSD 3-Clause text
-- `CPython-PSF-and-incorporated.txt` — verbatim copy of CPython 3.14's LICENSE file (PSF + incorporated-software acknowledgements)
+- `CPython-PSF-and-incorporated.txt` — verbatim copy of CPython 3.15.3's LICENSE file (PSF + incorporated-software acknowledgements)
 - `MIT.txt` — canonical MIT permission notice
 - `MPL-2.0.txt` — Mozilla Public License 2.0
 - `zlib.txt` — zlib license

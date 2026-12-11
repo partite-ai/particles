@@ -1,6 +1,6 @@
 zlib License (canonical text)
 
-Used by: zlib 1.3.1 (bundled in the Python engine's libpython3.14.so).
+Used by: zlib 1.3.1 (bundled in the Python engine's libpython3.15.so).
 Copyright: (C) 1995-2024 Jean-loup Gailly and Mark Adler.
 
 This software is provided 'as-is', without any express or implied

@@ -304,7 +304,7 @@ particle = Particle(
 	if err != nil {
 		t.Fatalf("CallTool: %v", err)
 	}
-	for _, want := range []string{`"words": ["h\u00e9llo", "w\u00f6rld"]`, `_regex.cpython-314-wasm32-wasi.so`, `"yaml": {"a": [1, 2]}`} {
+	for _, want := range []string{`"words": ["h\u00e9llo", "w\u00f6rld"]`, `_regex.cpython-315-wasm32-wasi.so`, `"yaml": {"a": [1, 2]}`} {
 		if !strings.Contains(string(got), want) {
 			t.Errorf("result lacks %s: %s", want, got)
 		}

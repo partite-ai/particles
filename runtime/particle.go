@@ -283,7 +283,7 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 	// against this "/" root, so the artifact must stay reachable there);
 	// the rest of the artifact rides along (Python's `_deps/site-packages`
 	// wheels, author data files). Python additionally needs the embedded
-	// CPython stdlib at /usr/local/lib/python3.14 and the runtime
+	// CPython stdlib at /usr/local/lib/python3.15 and the runtime
 	// bootstrap at /runtime.
 	if err := validateParticleBundle(particleFS, bundleFilename); err != nil {
 		return nil, fmt.Errorf("runtime: NewParticle: %w", err)

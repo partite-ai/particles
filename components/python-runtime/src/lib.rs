@@ -6,7 +6,7 @@
 //!
 //!   - This crate compiles to a staticlib that the Makefile hand-
 //!     links into a PIC side module (`main.wasm`). main.wasm imports
-//!     libpython3.14.so / libc.so / wasi-emulated-*; the engine is
+//!     libpython3.15.so / libc.so / wasi-emulated-*; the engine is
 //!     those modules, plus libffi.so (src/libffi.c), listed in
 //!     engine.json.
 //!   - The engine is linked with a particle's native libraries into a
@@ -481,7 +481,7 @@ unsafe fn format_traceback(exc: *mut pyo3_ffi::PyObject) -> Option<String> {
 
     // Python 3.10+: `traceback.format_exception(exc, /)` accepts the
     // exception alone and pulls type + traceback off the instance.
-    // We're on 3.14 so the single-arg form is guaranteed.
+    // The engine is 3.15, so the single-arg form is guaranteed.
     let args = pyo3_ffi::PyTuple_New(1);
     if args.is_null() {
         pyo3_ffi::Py_DecRef(func);

@@ -3,7 +3,7 @@
 //
 // All symbols are exported with default visibility so wasm-ld places
 // them in the export table; composition then makes them visible to
-// libpython3.14.so / libstd's wasi-pal references via the env shim.
+// libpython3.15.so / libstd's wasi-pal references via the env shim.
 
 #include <stddef.h>
 #include <stdlib.h>
