@@ -137,14 +137,14 @@ func Bundle(opts Options) (*Result, error) {
 	}
 
 	build := api.Build(api.BuildOptions{
-		EntryPoints:       []string{path.Clean(opts.EntryPoint)},
-		Bundle:            true,
-		Write:             false,
-		Format:            api.FormatESModule,
-		Platform:          api.PlatformBrowser,
-		Sourcemap:         sourcemap,
-		Metafile:          true,
-		LogLevel:          api.LogLevelSilent,
+		EntryPoints: []string{path.Clean(opts.EntryPoint)},
+		Bundle:      true,
+		Write:       false,
+		Format:      api.FormatESModule,
+		Platform:    api.PlatformBrowser,
+		Sourcemap:   sourcemap,
+		Metafile:    true,
+		LogLevel:    api.LogLevelSilent,
 		// `.mjs` is the official ESM extension. The JS runtime's
 		// `ImportMetaLoader` accepts `.mjs` paths unconditionally as
 		// ESM, sidestepping `CjsCompatLoader`'s content-based CJS
@@ -154,7 +154,19 @@ func Bundle(opts Options) (*Result, error) {
 		MinifyWhitespace:  opts.Minify,
 		MinifyIdentifiers: opts.Minify,
 		MinifySyntax:      opts.Minify,
-		Plugins:           []api.Plugin{resolver.plugin()},
+		// CJS code in the bundle calls require() for Node builtins
+		// (`require("child_process")` in google-auth-library, say),
+		// which esbuild leaves to a global `require`. The JS runtime,
+		// like Node, gives an ES module no `require`: it prepends
+		// `var require;` to any module that doesn't declare its own,
+		// so esbuild's shim throws "Dynamic require ... is not
+		// supported". Declaring one with createRequire, the pattern
+		// Node and the runtime both document, keeps those calls
+		// working.
+		Banner: map[string]string{
+			"js": bundleRequireBanner,
+		},
+		Plugins: []api.Plugin{resolver.plugin()},
 	})
 
 	if len(build.Errors) > 0 {
@@ -186,6 +198,11 @@ func Bundle(opts Options) (*Result, error) {
 // =============================================================================
 
 const sourceNamespace = "particle-fs"
+
+// bundleRequireBanner opens every bundle: it gives the bundle a
+// module-level `require` for the CJS code inside it (see Build).
+const bundleRequireBanner = `import { createRequire as __particleCreateRequire } from "node:module";
+const require = __particleCreateRequire(import.meta.url);`
 
 type fsResolver struct {
 	fsys         fs.FS

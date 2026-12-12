@@ -114,7 +114,7 @@ def _discover(args):
     # Phase 1 — one request just to learn the match count, so we know how
     # many pages to ask for. total_count is repeated on every page.
     first = conn.read_json(_page_url(query, cutoff, 1))
-    total = first.aggregate("max(total_count) AS t").fetchone()[0] or 0
+    total = first.aggregate("max(total_count) AS t").limit(1).fetchall()[0][0] or 0
     reachable = min(int(total), MAX_RESULTS)
     pages = max(1, math.ceil(reachable / PER_PAGE))
     pages = min(pages, max_pages)
@@ -189,7 +189,7 @@ def _ping():
     """Confirm the DuckDB wheel loads in-sandbox and report whether a
     GitHub credential is configured. Makes no network call."""
     try:
-        version = duckdb.connect().sql("SELECT version()").fetchone()[0]
+        version = duckdb.connect().sql("SELECT version()").limit(1).fetchall()[0][0]
     except Exception as exc:  # noqa: BLE001 — surface any load failure
         return {"status": "unhealthy", "message": f"DuckDB failed to load: {exc}"}
     method = credentials.get_configured_method("github")

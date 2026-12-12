@@ -659,3 +659,50 @@ func TestRuntime_CallTool_ValidatesOutputSchema(t *testing.T) {
 		}
 	})
 }
+
+// CJS code in a bundle that require()s a Node builtin at load time
+// (google-auth-library's `require("child_process")`, say) needs the
+// bundle to declare its own `require`: the JS runtime gives an ES
+// module none, so esbuild's shim threw "Dynamic require of ... is not
+// supported" before the particle could load.
+func TestRuntime_BundledCJS_RequiresBuiltin(t *testing.T) {
+	ctx := context.Background()
+	src := fstest.MapFS{
+		"Particlefile.ts": &fstest.MapFile{Data: []byte(`import dep from "./dep.cjs";
+export default {
+  name: "cjs-require",
+  description: "CJS dependency that requires a builtin.",
+  version: "0.1.0",
+  capabilities: {},
+  tools: {
+    probe: {
+      description: "Report what the CJS dependency loaded",
+      inputSchema: { type: "object", properties: {} },
+      handler: async () => dep,
+    },
+  },
+};`)},
+		"dep.cjs": &fstest.MapFile{Data: []byte(`const childProcess = require("child_process");
+const os = require("os");
+module.exports = { spawn: typeof childProcess.spawn, eol: JSON.stringify(os.EOL) };
+`)},
+	}
+	res, err := build.Build(ctx, build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
+	if err != nil {
+		t.Fatalf("build.Build: %v", err)
+	}
+	rt, credStore, kvStore, cleanup := newRuntime(t, ctx)
+	defer cleanup()
+	p, err := rt.NewParticle(ctx, res.Particle, credStore, kvStore, nil)
+	if err != nil {
+		t.Fatalf("NewParticle: %v", err)
+	}
+	defer p.Close(ctx)
+	got, err := p.CallTool(ctx, "probe", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if !strings.Contains(string(got), `"spawn":"function"`) {
+		t.Errorf("result = %s, want child_process.spawn to be a function", got)
+	}
+}
