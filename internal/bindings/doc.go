@@ -12,4 +12,3 @@ package bindings
 //go:generate go run github.com/partite-ai/watigo/cmd/witgen -wit ../../wit/runtime.wit -out . -pkg github.com/partite-ai/particles/internal/bindings
 //go:generate go run github.com/partite-ai/watigo/cmd/witgen -wit ../../components/deno-npm/wit/world.wit -out . -pkg github.com/partite-ai/particles/internal/bindings
 //go:generate go run github.com/partite-ai/watigo/cmd/witgen -wit ../../components/pip-resolve/wit/world.wit -out . -pkg github.com/partite-ai/particles/internal/bindings
-//go:generate go run github.com/partite-ai/watigo/cmd/witgen -wit ../../components/typecheck/wit/typecheck.wit -out . -pkg github.com/partite-ai/particles/internal/bindings

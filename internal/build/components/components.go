@@ -1,6 +1,6 @@
 // Package components runs the build pipeline's WASM-backed phases on
 // watigo. It owns the lifecycle of the build-time wasm
-// components — deno-npm.wasm, pip-resolve.wasm, particle-typecheck.wasm
+// components — deno-npm.wasm, pip-resolve.wasm, and TypeScript's tsc.wasm
 // — and exposes a narrow Go API the build orchestrator drives directly:
 // TypeCheck, ResolveAndFetch, PipResolveAndFetch, ExtractManifest.
 //
@@ -14,6 +14,9 @@
 // particle:runtime/manifest export (see ExtractManifest, which
 // delegates to runtime.Runtime.IntrospectParticle); the build wasms
 // embedded here cover only the npm/pip/typecheck phases.
+//
+// The type check runs TypeScript's own compiler, tsc.wasm, as a WASI
+// preview 1 core module (see TypeCheck and package wasip1).
 //
 // The wasm artifacts are baked into the binary via go:embed (see
 // embed/). Run `go generate ./internal/build/components/` (or `make embed`
@@ -39,6 +42,7 @@ import (
 	"github.com/partite-ai/particles/credentials"
 	gen_logging "github.com/partite-ai/particles/internal/bindings/wasi/logging/logging"
 	"github.com/partite-ai/particles/internal/embedzstd"
+	"github.com/partite-ai/particles/internal/wasip1"
 	"github.com/partite-ai/particles/runtime"
 )
 
@@ -75,9 +79,10 @@ var embeddedWasm embed.FS
 // Embedded paths point at zstd-compressed .wasm.zst artifacts —
 // tools/embedcompress writes them, internal/embedzstd reads them.
 const (
-	embeddedDenoNpm    = "embed/deno-npm.wasm.zst"
-	embeddedPipResolve = "embed/pip-resolve.wasm.zst"
-	embeddedTypecheck  = "embed/particle-typecheck.wasm.zst"
+	embeddedDenoNpm        = "embed/deno-npm.wasm.zst"
+	embeddedPipResolve     = "embed/pip-resolve.wasm.zst"
+	embeddedTSC            = "embed/tsc.wasm.zst"
+	embeddedTypecheckTypes = "embed/typecheck-types.json.zst"
 )
 
 // Components owns the lifecycle of the wasm engine + lazy-loaded
@@ -88,9 +93,8 @@ type Components struct {
 	engine   *watigo.Engine
 	cacheDir string
 
-	// linker defines what the phases import: WASI, and a
-	// wasi:logging that discards (the typecheck component's
-	// console.* goes there).
+	// linker defines what the phase components import: WASI, and a
+	// wasi:logging that discards.
 	linker *component.Linker
 
 	// Lazy per-phase wasm components. Each compiles on first use;
@@ -98,7 +102,16 @@ type Components struct {
 	// for it.
 	denoNpm    phase
 	pipResolve phase
-	typecheck  phase
+
+	// The typecheck phase: tsc.wasm, TypeScript 7's compiler built for
+	// WASI preview 1 (see the Makefile's typecheck target), a core
+	// module that wasip1 links; and the declarations served beside the
+	// source (typecheck-types.json, decoded once).
+	tsc       *embedzstd.LazyModule
+	wasip1    *watigo.Linker
+	typesOnce sync.Once
+	types     map[string]string
+	typesErr  error
 
 	// runtime serves manifest extraction. Constructing it is cheap
 	// because its language runtimes are lazy too.
@@ -126,7 +139,9 @@ func New(ctx context.Context) (*Components, error) {
 // PipResolveAndFetch / ExtractManifest pays for the wasms it touches
 // (and writes their compiled forms to the cache, if configured).
 func NewWithOptions(_ context.Context, opts Options) (*Components, error) {
-	e, err := watigo.NewEngine()
+	// Parallel compilation matters for tsc.wasm (34 MB): its first
+	// compile, before the cache has it, is otherwise single-threaded.
+	e, err := watigo.NewEngine(watigo.WithParallelCompilation(0))
 	if err != nil {
 		return nil, fmt.Errorf("components: new engine: %w", err)
 	}
@@ -136,6 +151,11 @@ func NewWithOptions(_ context.Context, opts Options) (*Components, error) {
 		gen_logging.Define(l, func(*watigo.Store) gen_logging.Impl { return discardLog{} }),
 	)
 	if err != nil {
+		l.Close()
+		return nil, fmt.Errorf("components: define imports: %w", err)
+	}
+	core := watigo.NewLinker()
+	if err := wasip1.Define(core); err != nil {
 		l.Close()
 		return nil, fmt.Errorf("components: define imports: %w", err)
 	}
@@ -155,7 +175,8 @@ func NewWithOptions(_ context.Context, opts Options) (*Components, error) {
 		linker:     l,
 		denoNpm:    phase{comp: embedzstd.NewLazyComponent(embeddedDenoNpm)},
 		pipResolve: phase{comp: embedzstd.NewLazyComponent(embeddedPipResolve)},
-		typecheck:  phase{comp: embedzstd.NewLazyComponent(embeddedTypecheck)},
+		tsc:        embedzstd.NewLazyModule(embeddedTSC),
+		wasip1:     core,
 		runtime:    rt,
 	}, nil
 }
@@ -167,7 +188,8 @@ func (c *Components) Close(_ context.Context) error {
 		return nil
 	}
 	errs := []error{c.runtime.Close()}
-	for _, p := range []*phase{&c.denoNpm, &c.pipResolve, &c.typecheck} {
+	errs = append(errs, c.tsc.Close())
+	for _, p := range []*phase{&c.denoNpm, &c.pipResolve} {
 		p.once.Do(func() { p.err = errors.New("components: closed") })
 		if p.pre != nil {
 			errs = append(errs, p.pre.Close())
@@ -210,8 +232,8 @@ func (c *Components) instantiate(ctx context.Context, p *phase, cfg wasi.Config,
 	return s, inst, nil
 }
 
-// discardLog is the build phases' wasi:logging: the typecheck
-// component's console.* output isn't wanted.
+// discardLog is the build phases' wasi:logging: their log output
+// isn't wanted.
 type discardLog struct{}
 
 func (discardLog) Log(context.Context, gen_logging.Level, string, string) {}

@@ -1,4 +1,3 @@
 node_modules/
 build/
-src/lib-bundle.ts
 src/particle-globals.d.ts

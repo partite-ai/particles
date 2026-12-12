@@ -6,7 +6,7 @@
 #   make js-runtime        dist/particle-js-runtime.wasm
 #   make python-runtime    dist/python-engine-$(PYTHON)/ (the Python engine's modules)
 #   make particle-link     dist/particle-link.wasm
-#   make typecheck         dist/particle-typecheck.wasm
+#   make typecheck         dist/tsc.wasm (TypeScript 7, from source) + dist/typecheck-types.json
 #   make wasm-example      native-WASM particle test fixture
 #   make python-lib        CPython $(PYTHON) as wasm32-wasip2 libpython$(PYTHON).{a,so}
 #   make runtime-dir RUNTIME=python/3.14   a runtime build → dist/runtimes/python-3.14/
@@ -180,8 +180,9 @@ embed: deno-npm pip-resolve typecheck
 	@echo 'compress (zstd max via tools/embedcompress) → $(BUILD_EMBED_DIR)/'
 	go run ./tools/embedcompress $(DIST_DIR)/deno-npm.wasm           $(BUILD_EMBED_DIR)/deno-npm.wasm.zst
 	go run ./tools/embedcompress $(DIST_DIR)/pip-resolve.wasm        $(BUILD_EMBED_DIR)/pip-resolve.wasm.zst
-	go run ./tools/embedcompress $(DIST_DIR)/particle-typecheck.wasm $(BUILD_EMBED_DIR)/particle-typecheck.wasm.zst
-	@printf '✓  embedded:\n'; ls -lh $(BUILD_EMBED_DIR)/*.wasm.zst | awk '{print "    "$$5"  "$$NF}'
+	go run ./tools/embedcompress $(DIST_DIR)/tsc.wasm                $(BUILD_EMBED_DIR)/tsc.wasm.zst
+	go run ./tools/embedcompress $(DIST_DIR)/typecheck-types.json    $(BUILD_EMBED_DIR)/typecheck-types.json.zst
+	@printf '✓  embedded:\n'; ls -lh $(BUILD_EMBED_DIR)/*.zst | awk '{print "    "$$5"  "$$NF}'
 
 
 # -----------------------------------------------------------------------------
@@ -316,47 +317,63 @@ js-runtime: | $(RUST_STAMP) $(WASM_RQUICKJS) $(ESBUILD)
 	@printf '✓  '; ls -lh $(DIST_DIR)/particle-js-runtime.wasm | awk '{print $$5"  "$$NF}'
 
 # -----------------------------------------------------------------------------
-# particle-typecheck.wasm — same shape as js-runtime, but bundles the
-# `typescript` package (~10MB) into the JS so the compiler runs inside
-# QuickJS. esbuild --platform=node lets us pull in typescript's
-# CommonJS deps + node:* requires (resolved at runtime by
-# wasm-rquickjs's node-compat shims).
+# typecheck — the build's TypeScript check. The compiler is TypeScript
+# 7's own Go code, built here for WASI preview 1 (dist/tsc.wasm), which
+# internal/wasip1 runs on watigo. typecheck-types.json holds the
+# declarations particle serves it beside the particle's source: the
+# @partite-ai/particle* modules and the filtered @types/node
+# (build-types.mjs).
+#
+# tsc.wasm is built from TypeScript's `tsc` Go module, fetched through
+# the Go module proxy (and so checked against the Go checksum database,
+# as well as against TSC_SUM), with two files of ours laid over it
+# (components/typecheck/tsc/):
+#
+#   - main.go replaces cmd/tsc's: the command line without the language
+#     server and API modes TypeScript's own wasm build carries
+#   - loc_generated.go replaces internal/diagnostics': English
+#     diagnostics only, without 13 translated message catalogs
+#
+# That makes tsc.wasm 6 MB compressed instead of 12 for
+# @typescript/typescript-wasip1-wasm. To move to another TypeScript
+# release, set TSC_VERSION to the pseudo-version of its commit
+# (`go mod download -json github.com/microsoft/TypeScript/tsc@<commit>`
+# prints it and its Sum), and check the overlay against the release's
+# cmd/tsc/main.go and internal/diagnostics/loc_generated.go.
 # -----------------------------------------------------------------------------
 
-TYPECHECK_CARGO_TARGET := $(CARGO_TARGET_BASE)/typecheck
+TSC_MODULE   := github.com/microsoft/TypeScript/tsc
+# TypeScript 7.1 RC: tag v7.1-rc, commit 75280642094620aaa7fa01077be1f456d0178655.
+TSC_VERSION  := v0.0.0-20261203234819-752806420946
+TSC_SUM      := h1:6FqLFB+3YJkY6nt+jNVvyvdAwI37586FFypwAmYqQfY=
+TSC_BUILD    := $(CARGO_TARGET_BASE)/tsc-$(TSC_VERSION)
+# The system files cmd/tsc's main needs; the rest of cmd/tsc is the
+# language server and API.
+TSC_CMD_FILES := sys.go platform.go platform_wasip1.go isprocessalive_other.go isprocessalive_unix.go
 
-typecheck: | $(RUST_STAMP) $(WASM_RQUICKJS) $(ESBUILD)
-	@mkdir -p $(DIST_DIR) $(TYPECHECK_CARGO_TARGET) components/typecheck/build
-	@test -d components/typecheck/node_modules/typescript || \
-	  (cd components/typecheck && $(NPM_INSTALL))
-	@echo '[1/4] generate src/lib-bundle.ts and src/particle-globals.d.ts'
+typecheck:
+	@command -v npm >/dev/null || { echo 'npm not found: install Node.js' >&2; exit 1; }
+	@mkdir -p $(DIST_DIR) $(TSC_BUILD)
+	@echo '[1/3] fetch TypeScript $(TSC_VERSION) and build tsc.wasm'
+	@info=$$(cd $(TSC_BUILD) && GOFLAGS=-mod=mod go mod download -json $(TSC_MODULE)@$(TSC_VERSION)) || { echo "$$info" >&2; exit 1; }; \
+	  sum=$$(printf '%s\n' "$$info" | sed -n 's/^[[:space:]]*"Sum": "\(.*\)",$$/\1/p'); \
+	  dir=$$(printf '%s\n' "$$info" | sed -n 's/^[[:space:]]*"Dir": "\(.*\)",$$/\1/p'); \
+	  [ "$$sum" = '$(TSC_SUM)' ] || { echo "$(TSC_MODULE)@$(TSC_VERSION): sum $$sum, want $(TSC_SUM)" >&2; exit 1; }; \
+	  rm -rf $(TSC_BUILD)/src && cp -R "$$dir" $(TSC_BUILD)/src && chmod -R u+w $(TSC_BUILD)/src
+	mkdir -p $(TSC_BUILD)/src/cmd/particle-tsc
+	cd $(TSC_BUILD)/src/cmd/tsc && cp $(TSC_CMD_FILES) ../particle-tsc/
+	cp components/typecheck/tsc/main.go $(TSC_BUILD)/src/cmd/particle-tsc/main.go
+	cp components/typecheck/tsc/loc_generated.go $(TSC_BUILD)/src/internal/diagnostics/loc_generated.go
+	rm -f $(TSC_BUILD)/src/internal/diagnostics/loc/*.json.gz
+	cd $(TSC_BUILD)/src && GOOS=wasip1 GOARCH=wasm GOFLAGS=-mod=mod go build -tags particle_tsc -trimpath -ldflags='-s -w' \
+	  -o $(CURDIR)/$(DIST_DIR)/tsc.wasm ./cmd/particle-tsc
+	cd components/typecheck && npm ci --no-bin-links --no-audit --no-fund
+	@echo '[2/3] generate src/particle-globals.d.ts and build/typecheck-types.json'
 	cd components/typecheck && node build-particle-globals.mjs
-	cd components/typecheck && node build-lib-bundle.mjs
-	@echo '[2/4] esbuild  src/typecheck.ts  →  build/typecheck.js  (bundles typescript)'
-	# typescript.js is CommonJS and calls require("fs") at load time.
-	# wasm-rquickjs shadows `require` with `var require;` in any ESM
-	# bundle that does not declare it, so the banner declares one.
-	cd components/typecheck && $(ESBUILD) src/typecheck.ts \
-	  --bundle --format=esm --platform=node --target=es2022 \
-	  '--external:wasi:*' '--external:particle:*' \
-	  '--banner:js=import { createRequire } from "node:module"; const require = createRequire(import.meta.url);' \
-	  --outfile=build/typecheck.js
-	@echo '[3/4] wasm-rquickjs generate-wrapper-crate'
-	rm -rf components/typecheck/build/crate
-	cd components/typecheck && $(WASM_RQUICKJS) generate-wrapper-crate \
-	  --js build/typecheck.js --wit wit --output build/crate
-	@echo '[4/4] cargo build --target wasm32-wasip2 --release  (target dir: $(TYPECHECK_CARGO_TARGET))'
-	CARGO_TARGET_DIR=$(TYPECHECK_CARGO_TARGET) $(CARGO) build \
-	  --manifest-path components/typecheck/build/crate/Cargo.toml \
-	  --target wasm32-wasip2 --release -j 1
-	# Skip `wasm-rquickjs optimize` here: pre-initializing snapshots the
-	# entire TypeScript compiler heap (~75 MB on top of the unoptimized
-	# 15 MB), which we'd then ship inside every binary that runs
-	# typechecks. Lazy init on first call costs a small fraction of the
-	# actual type-check work, so it isn't worth it.
-	cp $(TYPECHECK_CARGO_TARGET)/wasm32-wasip2/release/component.wasm \
-	   $(DIST_DIR)/particle-typecheck.wasm
-	@printf '✓  '; ls -lh $(DIST_DIR)/particle-typecheck.wasm | awk '{print $$5"  "$$NF}'
+	cd components/typecheck && node build-types.mjs
+	@echo '[3/3] copy the type declarations to $(DIST_DIR)/'
+	cp components/typecheck/build/typecheck-types.json $(DIST_DIR)/typecheck-types.json
+	@printf '✓  '; ls -lh $(DIST_DIR)/tsc.wasm $(DIST_DIR)/typecheck-types.json | awk '{print $$5"  "$$NF}'
 
 # -----------------------------------------------------------------------------
 # wasm-example — native-WASM particle test fixture. Tiny Rust component
@@ -1061,7 +1078,7 @@ clean:
 	rm -rf components/typecheck/build components/typecheck/node_modules
 	rm -rf components/wasm-example/wit
 	rm -rf components/python-runtime/wit
-	rm -rf $(JS_RUNTIME_CARGO_TARGET) $(TYPECHECK_CARGO_TARGET) \
+	rm -rf $(JS_RUNTIME_CARGO_TARGET) \
 	       $(PIP_RESOLVE_CARGO_TARGET) $(WASM_EXAMPLE_CARGO_TARGET) \
 	       $(CARGO_TARGET_BASE)/python-runtime-* $(PARTICLE_LINK_CARGO_TARGET) \
 	       $(WIN_TRAMPOLINE_CARGO_TARGET)

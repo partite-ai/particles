@@ -30,7 +30,8 @@ are not themselves redistributed.
 | Runtime archives in the `runtimes` release (shipped, downloaded by `particle runtime install`) | The same contents as the embedded runtime builds, for other versions: a `python-3.14-…` archive holds CPython 3.14 (section 3) in place of 3.15 |
 | `internal/build/components/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
 | `internal/build/components/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
-| `internal/build/components/embed/particle-typecheck.wasm.zst` (shipped) | TypeScript compiler, QuickJS, wasm-rquickjs |
+| `internal/build/components/embed/tsc.wasm.zst` (shipped) | The TypeScript 7.1 compiler (Go), built from source with two files of ours, with the Go runtime and standard library and the Go modules in TypeScript's NOTICE |
+| `internal/build/components/embed/typecheck-types.json.zst` (shipped) | A filtered copy of @types/node (DefinitelyTyped), our `@partite-ai/particle*` module declarations |
 | `cmd/particle/winstub/*/trampoline.exe.zst` (shipped) | Rust no_std stub + windows-sys (adapted from posy + uv) |
 | `internal/nodebuiltins/vendored/punycode/` (shipped) | Vendored npm `punycode` package |
 | esbuild CLI, wasm-tools, wasi-sdk, wasm-rquickjs | build-time only — not redistributed |
@@ -143,13 +144,12 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Our `particle-link` crate | Apache-2.0 | (this project) |
 
-### 4b. In `particle-js-runtime.wasm` and `particle-typecheck.wasm`
+### 4b. In `particle-js-runtime.wasm`
 
 | Crate / component | License | Notes |
 |---|---|---|
 | QuickJS (the JS engine, embedded via wasm-rquickjs) | MIT | © 2017-2024 Fabrice Bellard, Charlie Gordon |
 | wasm-rquickjs runtime + Wizer pre-init | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
-| TypeScript compiler (in `particle-typecheck.wasm` only) | Apache-2.0 | © Microsoft Corporation. Microsoft's NOTICE applies. |
 | wit-bindgen 0.42 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Our `js-runtime` TypeScript shim | Apache-2.0 | (this project) |
@@ -203,6 +203,25 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 Adapted-from credit lines should also appear in the source file
 headers under `components/win-trampoline/src/`.
 
+### 4f. In `tsc.wasm` (the type checker)
+
+`tsc.wasm` is the TypeScript compiler's Go code (the `tsc` module of
+github.com/microsoft/TypeScript, pinned by `TSC_VERSION` in the
+Makefile), built for WASI preview 1. It is a modified version: two
+files are replaced by ours in `components/typecheck/tsc/`, which say
+what they change (the language server and API modes and the translated
+diagnostic messages are left out).
+
+| Component | License | Notes |
+|---|---|---|
+| TypeScript 7.1 compiler | Apache-2.0 | © Microsoft Corporation. Its NOTICE, which also lists the Go modules it includes (golang.org/x/sync, sys, term and text; zeebo/xxh3; klauspost/cpuid; go-osstat; and go-winio and parcel watcher, which aren't in this build) and the lib files' sources, is `notices/TypeScript-NOTICE.txt`. |
+| Go runtime and standard library (Microsoft's Go 1.27 build) | BSD-3-Clause | `licenses/BSD-3-Clause.txt` — © The Go Authors |
+
+`typecheck-types.json` holds declarations served to it: a filtered
+copy of `@types/node` (MIT, © Microsoft Corporation and the
+DefinitelyTyped contributors, `licenses/MIT.txt`) and declarations for
+our own `@partite-ai/particle*` modules (Apache-2.0, this project).
+
 ---
 
 ## 5. Vendored npm packages
@@ -245,14 +264,10 @@ Apache-2.0 section 4(d) requires that we preserve any `NOTICE` file
 present in an Apache-2.0-licensed dependency. The Apache-2.0 deps
 in this tree that carry a non-trivial NOTICE are:
 
-- **TypeScript** (`particle-typecheck.wasm`): the Microsoft TypeScript
-  project ships a NOTICE crediting third-party components it
-  incorporates. The current upstream NOTICE is mirrored at
-  `https://github.com/microsoft/TypeScript/blob/main/CopyrightNotice.txt`
-  and should be reproduced verbatim in a future
-  `notices/TypeScript-NOTICE.txt` if you intend to redistribute
-  pre-built typecheck.wasm to third parties. For internal use only,
-  the canonical Apache-2.0 text plus this acknowledgement suffices.
+- **TypeScript** (`tsc.wasm`): reproduced verbatim at
+  `notices/TypeScript-NOTICE.txt`, from the 7.1 RC release (its
+  `@typescript/typescript-wasip1-wasm` package; the repository's
+  `NOTICE.txt`). Refresh it when `TSC_VERSION` moves.
 - **klauspost/compress**, **cobra**, **mousetrap**,
   **jsonschema-go**, **pep508_rs/pep440_rs**: no project-level
   NOTICE file at the version pinned in `go.mod` / `Cargo.toml` at

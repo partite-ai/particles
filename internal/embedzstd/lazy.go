@@ -77,3 +77,51 @@ func (lc *LazyComponent) Close() error {
 	lc.comp, lc.err = nil, fmt.Errorf("load %s: closed", lc.path)
 	return c.Close()
 }
+
+// LazyModule is [LazyComponent] for a core module: FS lookup → zstd
+// decompression → compilation in a [sync.Once] cell, through
+// [compcache] like a component.
+type LazyModule struct {
+	path string
+	once sync.Once
+	mod  *watigo.Module
+	err  error
+}
+
+// NewLazyModule returns a [LazyModule] that will load `path` (a
+// zstd-compressed core wasm module) on first Get.
+func NewLazyModule(path string) *LazyModule {
+	return &LazyModule{path: path}
+}
+
+// Get returns the compiled module, compiling it on the first call as
+// [LazyComponent.Get] does.
+func (lm *LazyModule) Get(fsys fs.FS, e *watigo.Engine, cacheDir string) (*watigo.Module, error) {
+	lm.once.Do(func() {
+		compressed, err := fs.ReadFile(fsys, lm.path)
+		if err != nil {
+			lm.err = fmt.Errorf("read %s: %w", lm.path, err)
+			return
+		}
+		mod, err := compcache.CompileModule(e, cacheDir, compressed, func() ([]byte, error) {
+			return Read(fsys, lm.path)
+		})
+		if err != nil {
+			lm.err = fmt.Errorf("load %s: %w", lm.path, err)
+			return
+		}
+		lm.mod = mod
+	})
+	return lm.mod, lm.err
+}
+
+// Close releases the module, if Get compiled one; Get then fails.
+func (lm *LazyModule) Close() error {
+	lm.once.Do(func() { lm.err = fmt.Errorf("load %s: closed", lm.path) })
+	if lm.mod == nil {
+		return nil
+	}
+	m := lm.mod
+	lm.mod, lm.err = nil, fmt.Errorf("load %s: closed", lm.path)
+	return m.Close()
+}

@@ -10,7 +10,7 @@
 //
 //	Phase 1: import-scan       (Go)
 //	Phase 2: resolve-and-fetch (deno-npm.wasm,  via watigo)
-//	Phase 3: typecheck         (typecheck.wasm, via watigo) — skippable
+//	Phase 3: typecheck         (TypeScript's tsc.wasm, via watigo) — skippable
 //	Phase 4: bundle            (esbuild Go lib)
 //	Phase 5: manifest-extract  (runtime.IntrospectParticle, via watigo)
 //	Phase 6: assemble          (Go)
