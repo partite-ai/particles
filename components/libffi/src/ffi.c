@@ -200,6 +200,13 @@ static ffi_slot scalar(const ffi_type *t, const void *p) {
 
 void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
   uint32_t code = signature(cif);
+  if (code == 0 || !ffi_dispatch_supported(code)) {
+    /* ffi_prep_cif refuses these; a caller that skipped it (a cffi wheel
+     * with its own libffi, through __wasi_libffi_call) lands here, before
+     * anything is written to args, which holds only supported calls. */
+    fputs("libffi: ffi_call: unsupported function signature\n", stderr);
+    abort();
+  }
   ffi_slot args[FFI_DISPATCH_MAX_ARGS];
   unsigned n = 0;
   ffi_type *r = unbox(cif->rtype);
@@ -271,8 +278,7 @@ void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
   }
 
   ffi_slot ret;
-  if (code == 0 || !ffi_dispatch_call(code, fn, args, &ret)) {
-    /* ffi_prep_cif refuses these; a caller that skipped it lands here. */
+  if (!ffi_dispatch_call(code, fn, args, &ret)) {
     fputs("libffi: ffi_call: unsupported function signature\n", stderr);
     abort();
   }

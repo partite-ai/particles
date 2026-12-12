@@ -13,21 +13,20 @@ import (
 	"github.com/partite-ai/particles/internal/testcache"
 )
 
-// wasmExamplePath points at the prebuilt fixture component
-// (components/wasm-example). Tests skip when it's missing — that
-// avoids a hard dep on the Rust toolchain for normal `go test`
-// runs, while keeping the build-fixture path exercised when the
-// component has been built at least once.
-const wasmExamplePath = "/home/node/cargo-target/wasm-example/wasm32-wasip2/release/wasm_example_component.wasm"
+// The prebuilt fixture component (components/wasm-example, built by
+// `make wasm-example`; see testcache.WasmExample). Tests skip when it's
+// missing — that avoids a hard dep on the Rust toolchain for normal
+// `go test` runs, while keeping the build-fixture path exercised when
+// the component has been built at least once.
 
 // End-to-end: feed Build a Rust-built native wasm component via
 // Options.Component, expect the artifact to carry the typed manifest
 // extracted from the component's get-manifest export plus the
 // component bytes themselves.
 func TestBuild_Wasm_Component(t *testing.T) {
-	wasmBytes, err := os.ReadFile(wasmExamplePath)
+	wasmBytes, err := os.ReadFile(testcache.WasmExample())
 	if err != nil {
-		t.Skipf("wasm-example fixture missing (%v) — run `cargo build --manifest-path components/wasm-example/Cargo.toml --target wasm32-wasip2 --release`", err)
+		t.Skipf("wasm-example fixture missing (%v) — run `make wasm-example`", err)
 	}
 
 	src := fstest.MapFS{

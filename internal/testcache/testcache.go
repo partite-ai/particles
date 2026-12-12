@@ -21,3 +21,22 @@ func Dir(tb testing.TB) string {
 	}
 	return filepath.Join(dir, "particle", "wasm-test")
 }
+
+// WasmExample returns the path of the wasm-example fixture component:
+// WASM_EXAMPLE_COMPONENT if set, otherwise where `make wasm-example`
+// builds it (under PARTICLE_CACHE, default ~/.cache/particle, as in the
+// Makefile). Tests that need it skip when the file is missing.
+func WasmExample() string {
+	if p := os.Getenv("WASM_EXAMPLE_COMPONENT"); p != "" {
+		return p
+	}
+	cache := os.Getenv("PARTICLE_CACHE")
+	if cache == "" {
+		home, err := os.UserHomeDir()
+		if err != nil {
+			return ""
+		}
+		cache = filepath.Join(home, ".cache", "particle")
+	}
+	return filepath.Join(cache, "build", "wasm-example", "wasm32-wasip2", "release", "wasm_example_component.wasm")
+}

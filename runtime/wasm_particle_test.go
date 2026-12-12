@@ -22,13 +22,9 @@ import (
 // the test is skipped without it.
 func buildWasmExample(t *testing.T) (*build.Result, []byte) {
 	t.Helper()
-	wasmFixture := os.Getenv("WASM_EXAMPLE_COMPONENT")
-	if wasmFixture == "" {
-		wasmFixture = "/home/node/cargo-target/wasm-example/wasm32-wasip2/release/wasm_example_component.wasm"
-	}
-	wasmBytes, err := os.ReadFile(wasmFixture)
+	wasmBytes, err := os.ReadFile(testcache.WasmExample())
 	if err != nil {
-		t.Skipf("wasm-example fixture missing (%v) — build it under components/wasm-example first", err)
+		t.Skipf("wasm-example fixture missing (%v) — run `make wasm-example`", err)
 	}
 	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:    fstest.MapFS{"component.wasm": &fstest.MapFile{Data: wasmBytes}},
