@@ -348,7 +348,76 @@ particle = Particle(
 					t.Errorf("result lacks %s: %s", want, got)
 				}
 			}
+
+			if v == versions[0] {
+				t.Run("swapped libraries", func(t *testing.T) {
+					testSwappedLibraries(t, res.Particle, runtimesDir)
+				})
+			}
 		})
+	}
+}
+
+// testSwappedLibraries checks that a particle whose library files have
+// been swapped with each other, under an unchanged _deps/libraries.json,
+// doesn't link. The runtime caches a link by the manifest: if it linked,
+// the cached link would bind each library's name to the other's code for
+// every particle with that manifest.
+func testSwappedLibraries(t *testing.T, particle fs.FS, runtimesDir string) {
+	data, err := fs.ReadFile(particle, "_deps/libraries.json")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var manifest struct {
+		Libraries []struct{ File string } `json:"libraries"`
+	}
+	if err := json.Unmarshal(data, &manifest); err != nil {
+		t.Fatal(err)
+	}
+	if len(manifest.Libraries) < 2 {
+		t.Fatalf("need two libraries to swap, the manifest lists %d", len(manifest.Libraries))
+	}
+	a := filepath.ToSlash(filepath.Join("_deps", manifest.Libraries[0].File))
+	b := filepath.ToSlash(filepath.Join("_deps", manifest.Libraries[1].File))
+
+	swapped := fstest.MapFS{}
+	err = fs.WalkDir(particle, ".", func(path string, d fs.DirEntry, err error) error {
+		if err != nil || d.IsDir() {
+			return err
+		}
+		data, err := fs.ReadFile(particle, path)
+		swapped[path] = &fstest.MapFile{Data: data}
+		return err
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	swapped[a], swapped[b] = swapped[b], swapped[a]
+
+	// An empty cache, so nothing linked from the unswapped particle is
+	// reused.
+	e, err := watigo.NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
+	rt, err := runtime.New(runtime.Config{
+		Engine:      e,
+		CacheDir:    t.TempDir(),
+		RuntimesDir: runtimesDir,
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rt.Close()
+	ctx := context.Background()
+	p, err := rt.NewParticle(ctx, swapped, credmem.New().Scoped("test"), kvmem.New().Scoped("test"), nil)
+	if err == nil {
+		defer p.Close(ctx)
+		_, err = p.CallTool(ctx, "native", []byte(`{"text": "x"}`))
+	}
+	if err == nil || !strings.Contains(err.Error(), "changed since prepare") {
+		t.Fatalf("a particle with %s and %s swapped: got %v, want a link error", a, b, err)
 	}
 }
 

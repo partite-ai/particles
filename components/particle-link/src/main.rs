@@ -145,7 +145,17 @@ fn linker(engine_path: &Path, manifest: &Manifest, base: &Path) -> Result<wit_co
         l.library(&e.name, &read(engine_base.join(&e.file))?, !e.on_demand)?;
     }
     for p in &manifest.libraries {
-        l.library(&p.name, &read(base.join(&p.file))?, true)?;
+        let module = read(base.join(&p.file))?;
+        // Each file must be the library its entry names, not just one of
+        // the manifest's libraries: the runtime caches the link by the
+        // manifest, so two files with their contents swapped would
+        // otherwise link, and be cached, with each name bound to the
+        // other's code.
+        let actual = split::library_name(&module)?;
+        if actual != p.module {
+            bail!("{}: {} is {actual}, not {}; was it changed since prepare?", p.name, p.file, p.module);
+        }
+        l.library(&p.name, &module, true)?;
     }
     Ok(l)
 }
