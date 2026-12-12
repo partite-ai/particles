@@ -237,7 +237,7 @@ Early. APIs, on-disk formats, and the credential setup flow may change as the pr
 
 ## License
 
-Particles is licensed under **GPL-3.0-or-later** — see [`LICENSE`](LICENSE).
+Particles is licensed under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
 
 The shipped binary includes third-party software (CPython, QuickJS, TypeScript, a long list of Go and Rust modules, …); each component's license and the attribution required to redistribute the binary is inventoried in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
 

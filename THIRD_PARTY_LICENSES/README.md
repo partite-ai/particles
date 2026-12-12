@@ -1,6 +1,6 @@
 # Third-Party Licenses
 
-Particles is licensed under GPL-3.0-or-later (see top-level `LICENSE`).
+Particles is licensed under the Apache License 2.0 (see top-level `LICENSE`).
 The shipped binary additionally contains third-party software listed
 below. This file inventories every redistributed component, its
 license, and the copyright holders that need attribution.
@@ -26,7 +26,7 @@ are not themselves redistributed.
 | `runtime/embed/runtimes/python/engine/` (shipped) | The Python engine's modules: CPython 3.15 and its bundled dependencies, wasi-libc, LLVM's C++ runtime (libc++, libc++abi, libunwind), PyO3, Rust libstd, wit-bindgen runtime, our Rust shim and libdl, libffi 3.5.2 with our wasm32 call code |
 | `runtime/embed/particle-link.wasm.zst` (shipped) | wit-component (including the libdl.so it links into every Python particle), wit-parser, wasmparser, wasm-encoder + transitive Rust crates, Rust libstd, our particle-link |
 | `runtime/embed/runtimes/python/stdlib.zip` (shipped) | CPython 3.15 standard library bytecode |
-| `runtime/embed/runtimes/python/bootstrap.zip` (shipped) | Our own bootstrap.py (GPL-3.0-or-later) |
+| `runtime/embed/runtimes/python/bootstrap.zip` (shipped) | Our own bootstrap.py (Apache-2.0) |
 | Runtime archives in the `runtimes` release (shipped, downloaded by `particle runtime install`) | The same contents as the embedded runtime builds, for other versions: a `python-3.14-…` archive holds CPython 3.14 (section 3) in place of 3.15 |
 | `internal/build/components/embed/deno-npm.wasm.zst` (shipped) | deno_npm + transitive Rust crates |
 | `internal/build/components/embed/pip-resolve.wasm.zst` (shipped) | pubgrub, pep508_rs, pep440_rs + transitive Rust crates |
@@ -112,7 +112,7 @@ runtime build applies are in `components/python-runtime/patches/<version>/`.
 | SQLite | 3.51.x | public domain ("Blessing") | `licenses/CPython-PSF-and-incorporated.txt` (section C) |
 | wasi-libc | from wasi-sdk | MIT + Apache-2.0 with LLVM exception | `licenses/MIT.txt` + `licenses/Apache-2.0-with-LLVM-exception.txt` — © WebAssembly contributors |
 | wasi-emulated-{signal,getpid,process-clocks} | from wasi-sdk | MIT + Apache-2.0 with LLVM exception | as above |
-| libwasi-emulated-mman.so (`components/libmman`) | ours, derived from wasi-libc's `libc-bottom-half/mman/mman.c` | MIT + Apache-2.0 with LLVM exception (wasi-libc's part); GPL-3.0-or-later (ours) | as above |
+| libwasi-emulated-mman.so (`components/libmman`) | ours, derived from wasi-libc's `libc-bottom-half/mman/mman.c` | MIT + Apache-2.0 with LLVM exception (wasi-libc's part); Apache-2.0 (ours) | as above |
 | libffi (`components/libffi`: headers, `prep_cif.c`, `types.c`; `ffitarget.h` from its wasm port) | 3.5.2 | MIT | `licenses/MIT.txt` — © Anthony Green, Red Hat, Inc., and others; the wasm port © Hood Chatham, Brion Vibber, Kleis Auke Wolthuizen, and others. Our `ffi.c` follows that port's argument lowering. |
 | libc++, libc++abi, libunwind (wasi-sdk 35's exceptions build, `eh/`) | LLVM 23.1.6, from wasi-sdk | Apache-2.0 WITH LLVM-exception | `licenses/Apache-2.0-with-LLVM-exception.txt` — © LLVM Project contributors |
 
@@ -132,7 +132,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | pyo3-ffi 0.30 | MIT OR Apache-2.0 | © PyO3 Project |
 | wit-bindgen 0.64 (runtime + macros) | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `python-runtime` crate, `components/libdl`, `components/libmman` (see above), and `components/libffi/src/ffi.c` and `ffi_dispatch.*` | GPL-3.0-or-later | (this project) |
+| Our `python-runtime` crate, `components/libdl`, `components/libmman` (see above), and `components/libffi/src/ffi.c` and `ffi_dispatch.*` | Apache-2.0 | (this project) |
 
 ### 4a′. In `particle-link.wasm`
 
@@ -141,7 +141,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | wit-component, wit-parser, wasmparser, wasm-encoder, wasm-metadata 0.264 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | anyhow, serde, serde_json, sha2 and their transitive crates | MIT OR Apache-2.0 | see `cargo license` below |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `particle-link` crate | GPL-3.0-or-later | (this project) |
+| Our `particle-link` crate | Apache-2.0 | (this project) |
 
 ### 4b. In `particle-js-runtime.wasm` and `particle-typecheck.wasm`
 
@@ -152,7 +152,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | TypeScript compiler (in `particle-typecheck.wasm` only) | Apache-2.0 | © Microsoft Corporation. Microsoft's NOTICE applies. |
 | wit-bindgen 0.42 | Apache-2.0 WITH LLVM-exception | © Bytecode Alliance |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `js-runtime` TypeScript shim | GPL-3.0-or-later | (this project) |
+| Our `js-runtime` TypeScript shim | Apache-2.0 | (this project) |
 
 ### 4c. In `deno-npm.wasm`
 
@@ -171,7 +171,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | base64 0.22 | MIT OR Apache-2.0 | © Alice Maz, Marshall Pierce |
 | hex 0.4 | MIT OR Apache-2.0 | © KokaKiwi |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `deno-npm-component` crate | GPL-3.0-or-later | (this project) |
+| Our `deno-npm-component` crate | Apache-2.0 | (this project) |
 
 ### 4d. In `pip-resolve.wasm`
 
@@ -188,7 +188,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | serde, serde_json | MIT OR Apache-2.0 | © serde authors |
 | sha2 0.10, hex 0.4 | MIT OR Apache-2.0 | © RustCrypto / KokaKiwi |
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
-| Our `pip-resolve-component` crate | GPL-3.0-or-later | (this project) |
+| Our `pip-resolve-component` crate | Apache-2.0 | (this project) |
 
 ### 4e. In `cmd/particle/winstub/*/trampoline.exe`
 
@@ -198,7 +198,7 @@ MIT-OR-Apache-2.0 (dual-licensed), or MPL-2.0 as noted.
 | Rust standard library | MIT OR Apache-2.0 | © The Rust Project Developers |
 | Original code adapted from `njsmith/posy` | MIT OR Apache-2.0 | © Nathaniel J. Smith and contributors |
 | Original code adapted from `astral-sh/uv` | MIT OR Apache-2.0 | © Astral Software Inc. |
-| Our `particle-win-trampoline` crate | GPL-3.0-or-later | (this project) |
+| Our `particle-win-trampoline` crate | Apache-2.0 | (this project) |
 
 Adapted-from credit lines should also appear in the source file
 headers under `components/win-trampoline/src/`.
@@ -222,7 +222,7 @@ already satisfies the MIT attribution requirement.
 crate (MPL-2.0), and `priority-queue`, which we take under its
 MPL-2.0 option. What follows for pubgrub applies to all three. MPL-2.0 is
 per-file copyleft, not whole-work copyleft, so it does **not**
-infect this project's GPL-3.0-or-later license. The downstream
+extend to this project's own code, which stays Apache-2.0. The downstream
 obligations we take on by redistributing pubgrub are:
 
 1. Include the full MPL-2.0 text — see `licenses/MPL-2.0.txt`.
@@ -234,8 +234,8 @@ obligations we take on by redistributing pubgrub are:
    depend on, see `components/pip-resolve/Cargo.toml`) satisfies
    this. If we ever patch pubgrub locally, the patched source must
    be made available under MPL-2.0.
-3. We do not need to GPL pip-resolve.wasm because of pubgrub;
-   pip-resolve.wasm is our own code, which we GPL by choice.
+3. pubgrub's license does not extend to the rest of
+   pip-resolve.wasm: our own code in it stays Apache-2.0.
 
 ---
 
@@ -283,7 +283,7 @@ Available under `licenses/`:
 - `MPL-2.0.txt` — Mozilla Public License 2.0
 - `zlib.txt` — zlib license
 
-The project's own license (GPL-3.0-or-later) is at the repo root as
+The project's own license (Apache-2.0) is at the repo root as
 `LICENSE`.
 
 ---
