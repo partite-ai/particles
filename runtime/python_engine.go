@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io/fs"
@@ -183,7 +184,10 @@ func (p *pythonEngine) instancePre(ctx context.Context, linker *component.Linker
 	if err != nil && !errors.Is(err, fs.ErrNotExist) {
 		return nil, err
 	}
-	key := slices.Concat([]byte("python-wiring\x00"), pb.id, manifest)
+	key, err := wiringKey(pb.id, particleFS, manifest)
+	if err != nil {
+		return nil, fmt.Errorf("link the Python engine: %w", err)
+	}
 
 	p.mu.Lock()
 	defer p.mu.Unlock()
@@ -278,6 +282,41 @@ func (p *pythonEngine) instancePre(ctx context.Context, linker *component.Linker
 	}
 	p.linked[string(key)] = &linkedWiring{comp: comp, pre: pre}
 	return pre, nil
+}
+
+// wiringKey is the cache key of a link of the engine with the libraries
+// manifest lists: everything particle-link reads to make it. That's the
+// engine, the manifest, and each library file's every byte. (The
+// manifest's own hashes leave out the custom sections that don't change a
+// library's code, some of which the linker reads, so they aren't enough:
+// a particle could otherwise get a link cached that another particle,
+// with the same manifest, then reuses.)
+func wiringKey(engineID []byte, particleFS fs.FS, manifest []byte) ([]byte, error) {
+	key := slices.Concat([]byte("python-wiring\x00"), engineID, manifest)
+	if manifest == nil {
+		return key, nil
+	}
+	var m struct {
+		Libraries []struct {
+			File string `json:"file"`
+		} `json:"libraries"`
+	}
+	if err := json.Unmarshal(manifest, &m); err != nil {
+		return nil, fmt.Errorf("%s: %w", librariesPath, err)
+	}
+	for _, l := range m.Libraries {
+		name := path.Join(path.Dir(librariesPath), l.File)
+		if path.IsAbs(l.File) || !fs.ValidPath(name) {
+			return nil, fmt.Errorf("%s: library file %q is outside the particle", librariesPath, l.File)
+		}
+		data, err := fs.ReadFile(particleFS, name)
+		if err != nil {
+			return nil, err
+		}
+		sum := sha256.Sum256(data)
+		key = append(key, sum[:]...)
+	}
+	return key, nil
 }
 
 // moduleName is the import name of the module particle-link wrote to
