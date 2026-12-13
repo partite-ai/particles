@@ -367,8 +367,19 @@ Declare in the PEP 723 block at the top of the file:
 
 Constraints:
 
-- **Pure-Python wheels only.** Anything that needs a C extension
-  (numpy, pydantic v1, lxml, ...) won't load.
+- **Pure-Python wheels work from PyPI.** A package with a C or Rust
+  extension works only if the particle wheels index
+  (https://partite-ai.github.io/particle-python-wheels/) has a
+  WebAssembly build of it: today cffi, cryptography, duckdb, numpy,
+  pandas, pydantic (through pydantic-core), PyYAML and regex. The
+  build picks those automatically; any other native package (lxml,
+  psycopg, ...) fails to resolve.
+- **Native extensions pin the Python version.** A particle that
+  pulls in one of those wheels is built for one CPython ABI, so
+  `particle build` records the runtime it used (`python/3.15`).
+  Pure-Python particles run on whatever Python the host has.
+  `particle build --runtime python/3.14` builds on (and pins) a
+  specific version.
 - Standard library is largely available — `json`, `re`, `hashlib`,
   `hmac`, `base64`, `secrets`, `datetime`, `urllib.parse`, `asyncio`,
   `email`, etc. all work.
