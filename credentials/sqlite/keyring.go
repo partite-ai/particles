@@ -80,6 +80,9 @@ func NewKeyringSealer(service, name string) (*KeyringSealer, error) {
 }
 
 func (s *KeyringSealer) Seal(plaintext []byte) ([]byte, error) {
+	if err := checkSecretSize(plaintext); err != nil {
+		return nil, err
+	}
 	var nonce [nonceSize]byte
 	if _, err := io.ReadFull(rand.Reader, nonce[:]); err != nil {
 		return nil, fmt.Errorf("credentials/sqlite: nonce: %w", err)
