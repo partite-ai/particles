@@ -15,7 +15,7 @@ Six things make it different from "just a script":
 
 ## A particle, top to bottom
 
-Particles can be written in **TypeScript / JavaScript** or **Python**. The runtime contract and capability model are identical; the choice is author preference. The build pipeline picks the engine from the source filename — `Particlefile.{ts,js}` → JS runtime (QuickJS), `Particlefile.py` → Python runtime (CPython compiled to `wasm32-wasip2`). Examples below are TypeScript; see `examples/github-py/Particlefile.py` for the equivalent in Python.
+Particles can be written in **TypeScript / JavaScript** or **Python**. The runtime contract and capability model are identical; the choice is author preference, and TypeScript is the default the authoring skills use when none is given. The build pipeline picks the engine from the source filename — `Particlefile.{ts,js}` → JS runtime (QuickJS), `Particlefile.py` → Python runtime (CPython compiled to `wasm32-wasip2`). Examples below are TypeScript; see `examples/github-py/Particlefile.py` for the equivalent in Python.
 
 A particle lives in `Particlefile.ts` (or `.js`) at the root of a directory:
 

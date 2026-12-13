@@ -1,6 +1,6 @@
 ---
 name: write-particle-typescript
-description: Use when the user asks you to create, edit, or extend a Particle in TypeScript/JavaScript. Triggers include "write a particle", "create a particle", "Particlefile.ts/js", "make a particle for the <X> API". For Python particles (.py), use `write-particle-python` instead.
+description: Use when the user asks you to create, edit, or extend a Particle in TypeScript/JavaScript, and whenever they ask for a particle without naming a language, since TypeScript is the default. Triggers include "write a particle", "create a particle", "Particlefile.ts/js", "make a particle for the <X> API". Use `write-particle-python` only when the user asks for Python or the particle is a Particlefile.py.
 ---
 
 # Write a TypeScript/JavaScript particle
