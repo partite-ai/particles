@@ -6,7 +6,7 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 func TestParseByteSize(t *testing.T) {
@@ -127,24 +127,24 @@ func TestBuildMountPreopens(t *testing.T) {
 		if err != nil {
 			t.Fatalf("buildMountPreopens: %v", err)
 		}
-		byPath := map[string]*preopens.PreopenEntry{}
+		byPath := map[string]wasi.Preopen{}
 		for _, e := range entries {
 			byPath[e.Path] = e
 		}
 		// A read-write mount exposes the provided FS directly.
-		if got := byPath["/data"]; got == nil {
+		if got, ok := byPath["/data"]; !ok {
 			t.Fatalf("/data missing")
 		} else if got.FS != fs.FS(dataFS) {
 			t.Errorf("/data should be the provided FS, got %T", got.FS)
 		}
 		// A read-only mount is a readOnlyFS over the provided FS.
-		if got := byPath["/etc/app"]; got == nil {
+		if got, ok := byPath["/etc/app"]; !ok {
 			t.Fatalf("/etc/app missing")
 		} else if ro, ok := got.FS.(readOnlyFS); !ok || ro.fsys != fs.FS(configFS) {
 			t.Errorf("/etc/app should be a readOnlyFS over the provided FS, got %T", got.FS)
 		}
 		// temp exposes the provided FS directly.
-		if got := byPath["/tmp/work"]; got == nil {
+		if got, ok := byPath["/tmp/work"]; !ok {
 			t.Fatalf("/tmp/work missing")
 		} else if got.FS != fs.FS(tempFS) {
 			t.Errorf("/tmp/work should be the provided FS, got %T", got.FS)

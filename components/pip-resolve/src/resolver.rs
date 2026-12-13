@@ -122,9 +122,16 @@ struct Cache {
 /// network failure is NOT fatal — the local wheels can satisfy it on
 /// their own (a private package may not be published on PyPI at all).
 /// Without a local copy the remote errors propagate as before.
+///
+/// Particle-index files built for another CPython ABI than the
+/// engine's (3.`python_minor`) are dropped here, so neither pubgrub
+/// nor `pick_usable_wheel` ever sees them: the index can carry builds
+/// for several Python versions side by side. (`LocalIndex::load`
+/// applies the same filter to local wheels.)
 async fn fetch_combined_release_index(
     name: &str,
     local: &LocalIndex,
+    python_minor: u32,
 ) -> Result<ReleaseIndex, Error> {
     let local_files = local.files_for(name);
 
@@ -139,10 +146,13 @@ async fn fetch_combined_release_index(
     match particle_index::fetch_release_index(name).await {
         Ok(Some(particle_idx)) => {
             for (version, particle_files) in particle_idx.releases {
-                idx.releases
-                    .entry(version)
-                    .or_default()
-                    .extend(particle_files);
+                let files: Vec<PyPiFile> = particle_files
+                    .into_iter()
+                    .filter(|f| wheel_tag::is_compatible_host_wheel(&f.filename, python_minor))
+                    .collect();
+                if !files.is_empty() {
+                    idx.releases.entry(version).or_default().extend(files);
+                }
             }
         }
         Ok(None) => {}
@@ -191,18 +201,21 @@ async fn fetch_version_info_combined(
 /// holds the merged PyPI + particle-wheels-index release set; the
 /// resolver prefers particle-index files (host-vouched) over
 /// PyPI's pure-Python wheels for the same version.
-pub async fn resolve(top_level: &[Requirement]) -> Result<Vec<Resolved>, Error> {
+pub async fn resolve(
+    top_level: &[Requirement],
+    python_minor: u32,
+) -> Result<Vec<Resolved>, Error> {
     let cache = RefCell::new(Cache::default());
 
     // Scan the local wheel dir once (empty when `/wheels` isn't
     // mounted). Consulted ahead of PyPI / the particle index below.
-    let local = LocalIndex::load()?;
+    let local = LocalIndex::load(python_minor)?;
 
     // Pre-fetch release indices for every top-level package.
     for req in top_level {
         let name = pypi::normalize_for_url(req.name.as_ref());
         if !cache.borrow().release_indices.contains_key(&name) {
-            let idx = fetch_combined_release_index(&name, &local).await?;
+            let idx = fetch_combined_release_index(&name, &local, python_minor).await?;
             cache.borrow_mut().release_indices.insert(name, idx);
         }
     }
@@ -211,7 +224,7 @@ pub async fn resolve(top_level: &[Requirement]) -> Result<Vec<Resolved>, Error> 
     // and either succeeds, fails recoverably (needs more data), or
     // fails irrecoverably (real conflict or PyPI error we already
     // surfaced).
-    let solution: SelectedDependencies<CachedProvider<'_>> = loop {
+    let solution: SelectedDependencies<Package, Version> = loop {
         let provider = CachedProvider {
             cache: &cache,
             top_level,
@@ -221,7 +234,7 @@ pub async fn resolve(top_level: &[Requirement]) -> Result<Vec<Resolved>, Error> 
             Err(pubgrub::PubGrubError::ErrorRetrievingDependencies { source, .. }) => {
                 match source {
                     ProviderError::NeedReleaseIndex(name) => {
-                        let idx = fetch_combined_release_index(&name, &local).await?;
+                        let idx = fetch_combined_release_index(&name, &local, python_minor).await?;
                         cache.borrow_mut().release_indices.insert(name, idx);
                     }
                     ProviderError::NeedVersionInfo(name, version) => {
@@ -237,7 +250,7 @@ pub async fn resolve(top_level: &[Requirement]) -> Result<Vec<Resolved>, Error> 
             Err(pubgrub::PubGrubError::ErrorChoosingVersion { source, .. }) => {
                 match source {
                     ProviderError::NeedReleaseIndex(name) => {
-                        let idx = fetch_combined_release_index(&name, &local).await?;
+                        let idx = fetch_combined_release_index(&name, &local, python_minor).await?;
                         cache.borrow_mut().release_indices.insert(name, idx);
                     }
                     ProviderError::NeedVersionInfo(name, version) => {
@@ -265,9 +278,9 @@ pub async fn resolve(top_level: &[Requirement]) -> Result<Vec<Resolved>, Error> 
 
     // Materialize. Skip the synthetic Root entry. Iterate in stable
     // (alphabetic) order so Particle.lock is reproducible.
-    let mut out = Vec::with_capacity(solution.len());
+    let mut out = Vec::new();
     let cache_ref = cache.borrow();
-    for (pkg, version) in &solution {
+    for (pkg, version) in solution.iter() {
         let name = match pkg {
             Package::Root => continue,
             Package::Named(n) => n.clone(),
@@ -428,8 +441,7 @@ impl<'a> DependencyProvider for CachedProvider<'a> {
         match package {
             Package::Root => {
                 // Root's "deps" are the user's top-level requirements.
-                let mut deps: DependencyConstraints<Package, Range<Version>> =
-                    DependencyConstraints::default();
+                let mut deps: BTreeMap<Package, Range<Version>> = BTreeMap::new();
                 for req in self.top_level {
                     if should_skip_marker(req) {
                         continue;
@@ -438,7 +450,7 @@ impl<'a> DependencyProvider for CachedProvider<'a> {
                     let r = requirement_to_range(req);
                     deps.insert(Package::Named(name), r);
                 }
-                Ok(Dependencies::Available(deps))
+                Ok(Dependencies::Available(deps.into_iter().collect()))
             }
             Package::Named(name) => {
                 let cache = self.cache.borrow();
@@ -502,8 +514,9 @@ fn parse_requires_dist(
     version: &Version,
     rds: &[String],
 ) -> Result<DependencyConstraints<Package, Range<Version>>, ProviderError> {
-    let mut deps: DependencyConstraints<Package, Range<Version>> =
-        DependencyConstraints::default();
+    // A BTreeMap so a dep listed twice (env-marker variants) can be
+    // intersected below; pubgrub's DependencyConstraints is a plain list.
+    let mut deps: BTreeMap<Package, Range<Version>> = BTreeMap::new();
     for rd in rds {
         let child = match Requirement::from_str(rd) {
             Ok(r) => r,
@@ -531,19 +544,20 @@ fn parse_requires_dist(
             }
         }
     }
-    Ok(deps)
+    Ok(deps.into_iter().collect())
 }
 
 /// Find a usable wheel for a specific version. Two acceptance paths:
 ///
-///   1. Host-vouched: any wheel from the particle wheels index. The
-///      tag triple isn't checked — the host certifies these were
-///      built for the right ABI (cryptography-48.0.0-cp314-abi3-any
-///      and similar).
+///   1. Host-vouched: any wheel from the particle wheels index (or
+///      the local wheel dir). The platform tag isn't checked — the
+///      host certifies these are WASI builds — and files built for
+///      another CPython ABI were already dropped when the index was
+///      loaded (`wheel_tag::is_compatible_host_wheel`).
 ///   2. PyPI pure-Python: `<dist>-<version>-<pytag>-none-any.whl` on
-///      PyPI. Anything narrower (cp314-cp314-manylinux_2_28_x86_64,
-///      etc.) is rejected because the wasi-CPython we ship can't
-///      load native extensions.
+///      PyPI. Anything narrower (cp315-cp315-manylinux_2_28_x86_64,
+///      etc.) is rejected: those are native builds for other
+///      platforms, which the wasi-CPython we ship can't load.
 ///
 /// Host-vouched files are preferred when both kinds are present for
 /// the same version, so a particle-index cross-build always wins

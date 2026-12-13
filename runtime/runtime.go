@@ -1,9 +1,9 @@
 // Package runtime hosts the particle JS runtime — the QuickJS-based
 // WASM component that executes a particle's tool handlers.
 //
-// A [Runtime] owns the shared host-side state: the wacogo engine,
-// the loaded runtime.wasm, and the credentials and kv Managers
-// (the reusable WIT-host factory templates). Per-particle state
+// A [Runtime] owns the shared host-side state: the watigo engine,
+// the compiled language runtimes, the linker that defines what
+// particles import, and the credentials Manager. Per-particle state
 // — which Store backs the credentials and kv host shims, who
 // handles outbound HTTP, where log lines land — is passed at
 // [Runtime.NewParticle] time, the Stores as positional parameters
@@ -21,7 +21,6 @@
 package runtime
 
 import (
-	"bytes"
 	"context"
 	"embed"
 	"errors"
@@ -30,14 +29,13 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/partite-ai/wacogo"
-	wasihttp "github.com/partite-ai/wacogo/wasi/http/types"
+	"github.com/partite-ai/watigo"
+	"github.com/partite-ai/watigo/component"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/credentials"
+	"github.com/partite-ai/particles/internal/compcache"
 	"github.com/partite-ai/particles/internal/embedzstd"
-	wcdyld "github.com/partite-ai/particles/internal/host/gen/particle/host/dyld"
-	wclibffi "github.com/partite-ai/particles/internal/host/gen/particle/host/libffi"
-	"github.com/partite-ai/particles/kv"
 )
 
 // HTTPDoer is the interface the runtime accepts for handling a
@@ -45,162 +43,241 @@ import (
 // (its `Do` method matches), as does any custom transport the
 // host wants to inject — useful for stubbing in tests,
 // inspecting / mutating requests, or routing through a proxy.
-//
-// Type-aliased from wacogo's wasi.HTTPDoer so callers don't have
-// to pull wacogo into their import set just to satisfy
-// [WithHTTPClient].
-type HTTPDoer = wasihttp.HTTPDoer
+type HTTPDoer = wasi.HTTPDoer
 
 //go:embed all:embed
 var embeddedRuntime embed.FS
 
-// Embedded paths point at zstd-compressed .wasm.zst artifacts —
-// tools/embedcompress writes them, internal/embedzstd reads them.
-// Compression cuts the binary's wasm footprint by ~60%; the
-// decompression hit is a single allocation per file at New() time.
-const (
-	embeddedJSRuntimePath     = "embed/particle-js-runtime.wasm.zst"
-	embeddedPythonRuntimePath = "embed/particle-python-runtime.wasm.zst"
-)
+// jsRuntimeFile is the JS runtime's component in a JS runtime build: a
+// zstd-compressed .wasm.zst — tools/embedcompress writes it,
+// internal/embedzstd reads it. Compression cuts the binary's wasm
+// footprint by ~60%.
+const jsRuntimeFile = "runtime.wasm.zst"
 
 // Config configures a [Runtime] — the shared, process-wide host
 // state. Per-particle wiring (Stores, HTTP client, log sink) is
 // passed at [Runtime.NewParticle] time.
 type Config struct {
-	// Engine is the wacogo runtime particles are built against.
-	// Required.
-	Engine *wacogo.Engine
+	// Engine compiles and runs particles. Required.
+	Engine *watigo.Engine
 
-	// Credentials owns the host-side credential, oauth, and
-	// signing WIT-host factory templates. Required — runtime.wasm
-	// imports those interfaces unconditionally, and they must be
-	// satisfied at instantiation. Per-particle Stores are passed
-	// as the credStore argument to [Runtime.NewParticle].
+	// CacheDir is the directory compiled code is kept in: the
+	// language runtimes and wasm particles, compiled once, load from
+	// it in milliseconds in later processes. Empty compiles in every
+	// process, which takes seconds per language runtime. The
+	// directory is trusted: what's in it runs as native code.
+	CacheDir string
+
+	// Credentials serves the credential, oauth, and signing
+	// capabilities. Required — the runtimes import those
+	// interfaces unconditionally, and they must be satisfied at
+	// instantiation. Per-particle Stores are passed as the
+	// credStore argument to [Runtime.NewParticle].
 	Credentials *credentials.Manager
 
-	// KV owns the host-side kv WIT-host factory template.
-	// Required for the same reason as Credentials. Per-particle
-	// Stores are passed as the kvStore argument to
-	// [Runtime.NewParticle].
-	KV *kv.Manager
+	// RuntimesDir is where runtime builds are installed (see
+	// [Installer]). A particle runs on the newest build of its runtime
+	// found there or embedded in the binary. Empty uses only the
+	// embedded runtimes.
+	RuntimesDir string
+
+	// MemoryLimit caps the linear memory each particle may use, in
+	// bytes, across all of its memories. Zero is watigo's default,
+	// watigo.DefaultMemoryBytes (4 GiB). A particle that would grow
+	// past it sees the growth fail, which its language runtime
+	// reports as running out of memory.
+	MemoryLimit uint64
 }
 
-// Runtime is the entry point: hosts construct one per
-// (engine, credentials-manager, kv-manager) tuple and spin
-// Particles off of it.
+// Runtime is the entry point: hosts construct one per engine and
+// credentials Manager and spin Particles off of it.
 //
-// One Runtime carries lazy handles to the two preloaded engine
-// images — the JS runtime (QuickJS via wasm-rquickjs) and the
-// Python runtime (CPython via componentize-py) — plus on-demand
-// loading for native-WASM particles. Each engine's wasm decompresses
-// + parses only when the first particle of that kind is built or
-// instantiated. Per-particle state lives entirely in the [Particle]
-// handle.
+// One Runtime carries lazy handles to the two language runtimes — the
+// JS runtime (QuickJS via wasm-rquickjs) and the Python runtime
+// (CPython, linked with each particle's native libraries) — plus
+// on-demand loading for native-WASM particles. Each language runtime
+// is compiled (or loaded from [Config.CacheDir]) only when the first
+// particle of that kind is built or instantiated. Per-particle state lives entirely in the
+// [Particle] handle.
 type Runtime struct {
 	cfg    Config
-	jsComp *embedzstd.LazyComponent
-	pyComp *embedzstd.LazyComponent
+	linker *component.Linker
+	python *pythonEngine
 
-	// dyldFactory builds particle:host/dyld@0.1.0 instance handles —
-	// one per python-runtime particle. Created lazily on first use so
-	// JS-only / Wasm-only programs don't pay the binding-setup cost.
-	dyldFactory     *wcdyld.Factory
-	dyldFactoryOnce sync.Once
-	dyldFactoryErr  error
-
-	// libffiFactory backs particle:host/libffi@0.1.0 — the trampoline-
-	// generation interface cffi-built .so files use for ffi_call
-	// dispatch. Same lifecycle as dyldFactory.
-	libffiFactory     *wclibffi.Factory
-	libffiFactoryOnce sync.Once
-	libffiFactoryErr  error
+	mu     sync.Mutex
+	closed bool
+	builds map[string]*loadedBuild // runtime builds opened, by RuntimeBuild.key
+	js     map[string]*image       // JS runtimes, by RuntimeBuild.key
 }
 
-// dyldFactoryFor returns the shared dyld factory, initializing it on
-// first call. Safe for concurrent use.
-func (r *Runtime) dyldFactoryFor(ctx context.Context) (*wcdyld.Factory, error) {
-	r.dyldFactoryOnce.Do(func() {
-		r.dyldFactory, r.dyldFactoryErr = wcdyld.NewFactory(ctx, r.cfg.Engine)
-	})
-	return r.dyldFactory, r.dyldFactoryErr
+// loadedBuild is a runtime build's files, open while the Runtime is.
+type loadedBuild struct {
+	build RuntimeBuild
+	fs    fs.FS
+	close func() error
 }
 
-// libffiFactoryFor mirrors dyldFactoryFor for the libffi interface.
-func (r *Runtime) libffiFactoryFor(ctx context.Context) (*wclibffi.Factory, error) {
-	r.libffiFactoryOnce.Do(func() {
-		r.libffiFactory, r.libffiFactoryErr = wclibffi.NewFactory(ctx, r.cfg.Engine)
-	})
-	return r.libffiFactory, r.libffiFactoryErr
+// loadBuild opens b's files, once per Runtime.
+func (r *Runtime) loadBuild(b RuntimeBuild) (*loadedBuild, error) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.closed {
+		return nil, errors.New("runtime: closed")
+	}
+	if lb := r.builds[b.key()]; lb != nil {
+		return lb, nil
+	}
+	fsys, closer, err := openRuntimeBuild(b)
+	if err != nil {
+		return nil, err
+	}
+	lb := &loadedBuild{build: b, fs: fsys, close: closer}
+	r.builds[b.key()] = lb
+	return lb, nil
 }
 
-// preloadedComponentFor returns the shared engine image for the JS
-// or Python runtimes. First call loads + decompresses + parses the
-// embedded wasm; subsequent calls return the cached component.
-//
-// Returns nil for RuntimeWasm (which loads the component per-
-// particle from the artifact FS — see [Runtime.loadWasmComponent]).
-func (r *Runtime) preloadedComponentFor(ctx context.Context, rt RuntimeKind) (*wacogo.Component, error) {
-	switch rt {
-	case RuntimeJS:
-		comp, err := r.jsComp.Get(ctx, embeddedRuntime, r.cfg.Engine)
+// image is a language runtime: its component, compiled and resolved
+// against the runtime's linker on first use.
+type image struct {
+	fs   fs.FS // the runtime build
+	comp *embedzstd.LazyComponent
+	once sync.Once
+	pre  *component.InstancePre
+	err  error
+}
+
+// jsImage returns the JS runtime of build lb.
+func (r *Runtime) jsImage(lb *loadedBuild) *image {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	img := r.js[lb.build.key()]
+	if img == nil {
+		img = &image{fs: lb.fs, comp: embedzstd.NewLazyComponent(jsRuntimeFile)}
+		r.js[lb.build.key()] = img
+	}
+	return img
+}
+
+// instancePre returns the image ready to instantiate, compiling it on
+// the first call.
+func (r *Runtime) instancePre(img *image) (*component.InstancePre, error) {
+	img.once.Do(func() {
+		comp, err := img.comp.Get(img.fs, r.cfg.Engine, r.cfg.CacheDir)
 		if err != nil {
-			return nil, fmt.Errorf("runtime: load JS runtime wasm — run `go generate ./runtime/` (or `make runtime-embed`) to build it: %w", err)
+			img.err = err
+			return
 		}
-		return comp, nil
-	case RuntimePython:
-		comp, err := r.pyComp.Get(ctx, embeddedRuntime, r.cfg.Engine)
-		if err != nil {
-			return nil, fmt.Errorf("runtime: load Python runtime wasm — run `go generate ./runtime/` (or `make runtime-embed`) to build it: %w", err)
-		}
-		return comp, nil
+		img.pre, img.err = r.linker.InstantiatePre(comp)
+	})
+	return img.pre, img.err
+}
+
+// preloadedInstancePre returns the shared language runtime spec names,
+// ready to instantiate a particle in particleFS: for Python, the engine
+// linked with the particle's native libraries. It returns the build it
+// chose too. Returns a nil InstancePre for RuntimeWasm, whose particles
+// bring their own component (see [Runtime.loadWasmComponent]).
+func (r *Runtime) preloadedInstancePre(ctx context.Context, spec RuntimeSpec, particleFS fs.FS) (*component.InstancePre, *loadedBuild, error) {
+	switch spec.Kind() {
 	case RuntimeWasm:
-		return nil, nil // not preloaded — loadWasmComponent handles this kind
+		return nil, nil, nil // not preloaded — loadWasmComponent handles this kind
+	case RuntimeJS, RuntimePython:
 	default:
-		return nil, fmt.Errorf("runtime: unknown runtime kind %q", rt)
+		return nil, nil, fmt.Errorf("runtime: unknown runtime kind %q", spec.Kind())
+	}
+	b, err := r.ResolveRuntime(spec)
+	if err != nil {
+		return nil, nil, err
+	}
+	lb, err := r.loadBuild(b)
+	if err != nil {
+		return nil, nil, err
+	}
+	switch spec.Kind() {
+	case RuntimeJS:
+		pre, err := r.instancePre(r.jsImage(lb))
+		if err != nil {
+			return nil, nil, fmt.Errorf("runtime: load the JS runtime (%s): %w", b, err)
+		}
+		return pre, lb, nil
+	default:
+		pre, err := r.python.instancePre(ctx, r.linker, r.python.build(lb), particleFS)
+		if err != nil {
+			return nil, nil, fmt.Errorf("runtime: load the Python runtime (%s): %w", b, err)
+		}
+		return pre, lb, nil
 	}
 }
 
-// loadWasmComponent reads `particle.wasm` from the artifact FS and
-// loads it as a wacogo component. Used for RuntimeWasm particles
-// where the artifact IS the runtime — no shared image, the author's
-// component implements particle:runtime directly.
-func (r *Runtime) loadWasmComponent(ctx context.Context, particleFS fs.FS) (*wacogo.Component, error) {
+// loadWasmComponent reads `particle.wasm` from the artifact FS,
+// compiles it (through the cache) and resolves it against the
+// runtime's linker. Used for RuntimeWasm particles where the artifact
+// IS the runtime — no shared image, the author's component implements
+// particle:runtime directly. The caller owns both results.
+func (r *Runtime) loadWasmComponent(particleFS fs.FS) (*component.Component, *component.InstancePre, error) {
 	data, err := fs.ReadFile(particleFS, "particle.wasm")
 	if err != nil {
-		return nil, fmt.Errorf("read particle.wasm: %w", err)
+		return nil, nil, fmt.Errorf("read particle.wasm: %w", err)
 	}
-	comp, err := r.cfg.Engine.LoadComponent(ctx, bytes.NewReader(data))
+	comp, err := compcache.Compile(r.cfg.Engine, r.cfg.CacheDir, data)
 	if err != nil {
-		return nil, fmt.Errorf("load particle.wasm: %w", err)
+		return nil, nil, fmt.Errorf("load particle.wasm: %w", err)
 	}
-	return comp, nil
+	pre, err := r.linker.InstantiatePre(comp)
+	if err != nil {
+		comp.Close()
+		return nil, nil, fmt.Errorf("link particle.wasm: %w", err)
+	}
+	return comp, pre, nil
 }
 
 // New constructs a Runtime. Validates the required dependencies so
 // a missing Manager produces an error here rather than at the first
-// NewParticle call. No engine wasm is loaded at this point — the JS
-// and Python images are lazy and decompress on first use.
-func New(_ context.Context, cfg Config) (*Runtime, error) {
+// NewParticle call. No language runtime is compiled at this point —
+// the JS and Python runtimes are lazy.
+func New(cfg Config) (*Runtime, error) {
 	if cfg.Engine == nil {
 		return nil, errors.New("runtime: New: Engine is required")
 	}
 	if cfg.Credentials == nil {
 		return nil, errors.New("runtime: New: Credentials manager is required")
 	}
-	if cfg.KV == nil {
-		return nil, errors.New("runtime: New: KV manager is required")
+	linker, err := newLinker(cfg.Engine)
+	if err != nil {
+		return nil, fmt.Errorf("runtime: New: define host imports: %w", err)
 	}
 	return &Runtime{
 		cfg:    cfg,
-		jsComp: embedzstd.NewLazyComponent(embeddedJSRuntimePath),
-		pyComp: embedzstd.NewLazyComponent(embeddedPythonRuntimePath),
+		linker: linker,
+		python: newPythonEngine(cfg.Engine, cfg.CacheDir),
+		builds: map[string]*loadedBuild{},
+		js:     map[string]*image{},
 	}, nil
 }
 
-// Close releases runtime-scoped resources. Existing Particles
-// remain callable until each is individually closed; closing the
-// wacogo.Engine cascades and closes everything.
-func (r *Runtime) Close(_ context.Context) error { return nil }
+// Close releases the runtime's compiled language runtimes and linker.
+// Particles already made keep working until each is closed.
+func (r *Runtime) Close() error {
+	var errs []error
+	r.mu.Lock()
+	r.closed = true
+	for _, img := range r.js {
+		img.once.Do(func() { img.err = errors.New("runtime: closed") })
+		if img.pre != nil {
+			errs = append(errs, img.pre.Close())
+		}
+		errs = append(errs, img.comp.Close())
+	}
+	r.js = nil
+	builds := r.builds
+	r.builds = nil
+	r.mu.Unlock()
+	errs = append(errs, r.python.close(), r.linker.Close())
+	for _, lb := range builds {
+		errs = append(errs, lb.close())
+	}
+	return errors.Join(errs...)
+}
 
 // stderrSinkBytes returns whatever the runtime's wasi-cli/stderr
 // captured, formatted for inclusion in error messages. Used by the

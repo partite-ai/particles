@@ -7,16 +7,11 @@ import (
 	"fmt"
 	"io"
 
+	"github.com/partite-ai/watigo"
 	"github.com/spf13/cobra"
-
-	"github.com/partite-ai/wacogo"
-	"github.com/tetratelabs/wazero"
-	"github.com/tetratelabs/wazero/api"
-	"github.com/tetratelabs/wazero/experimental"
 
 	"github.com/partite-ai/particles/credentials"
 	credsqlite "github.com/partite-ai/particles/credentials/sqlite"
-	"github.com/partite-ai/particles/kv"
 	kvsqlite "github.com/partite-ai/particles/kv/sqlite"
 	mountsqlite "github.com/partite-ai/particles/mounts/sqlite"
 	"github.com/partite-ai/particles/registry"
@@ -79,8 +74,8 @@ type bootOptions struct {
 }
 
 // bootParticle brings up everything needed to talk to a registered
-// particle: keyring sealer, credentials store, kv store, wacogo
-// engine, managers, runtime, and the particle instance itself.
+// particle: keyring sealer, credentials store, kv store, wasm
+// engine, runtime, and the particle instance itself.
 //
 // `warnW`, when non-nil, receives one-line warnings for non-fatal
 // setup issues (e.g. wasm-cache open failed → operation continues
@@ -111,44 +106,24 @@ func bootParticle(ctx context.Context, db *sql.DB, entry registry.Entry, cliMoun
 	// Persistent wasm compilation cache. Failure to open is non-
 	// fatal — a particle run that can't open the cache just pays
 	// the per-invocation compile cost. The cache is shared with
-	// `particle build` (same dir), so a runtime.wasm compiled
-	// during build is reused at run-time.
-	cache, cacheErr := loadWasmCompilationCache(ctx)
+	// `particle build` (same dir), so a runtime compiled during
+	// build is reused at run-time.
+	cacheDir, cacheErr := wasmCacheDir()
 	if cacheErr != nil && warnW != nil {
 		fmt.Fprintln(warnW, "warning:", cacheErr)
 	}
 
-	var engineOpts []wacogo.EngineOption
-	if cache != nil {
-		// Mirror wacogo's default core-features set (see
-		// internal/build/wacogo's NewWithOptions for context) so
-		// turning the cache on doesn't subtly diverge behavior.
-		cfg := wazero.NewRuntimeConfig().
-			WithCoreFeatures(api.CoreFeaturesV2 | experimental.CoreFeaturesExtendedConst | experimental.CoreFeaturesExceptionHandling).
-			WithCompilationCache(cache).
-			WithDebugInfoEnabled(false)
-		engineOpts = append(engineOpts, wacogo.WithRuntimeConfig(cfg))
-	}
-	engine := wacogo.NewEngine(ctx, engineOpts...)
-	credMgr, err := credentials.NewManager(ctx, credentials.ManagerConfig{Engine: engine})
+	engine, err := watigo.NewEngine()
 	if err != nil {
-		_ = engine.Close(ctx)
-		return nil, nil, fmt.Errorf("credentials manager: %w", err)
+		return nil, nil, fmt.Errorf("wasm engine: %w", err)
 	}
-	kvMgr, err := kv.NewManager(ctx, kv.ManagerConfig{Engine: engine})
-	if err != nil {
-		_ = credMgr.Close(ctx)
-		_ = engine.Close(ctx)
-		return nil, nil, fmt.Errorf("kv manager: %w", err)
-	}
-
-	rt, err := runtime.New(ctx, runtime.Config{
-		Engine: engine, Credentials: credMgr, KV: kvMgr,
+	rt, err := runtime.New(runtime.Config{
+		Engine:      engine,
+		CacheDir:    cacheDir,
+		RuntimesDir: runtimesDir(),
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
 	})
 	if err != nil {
-		_ = kvMgr.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = engine.Close(ctx)
 		return nil, nil, fmt.Errorf("runtime: %w", err)
 	}
 
@@ -159,13 +134,7 @@ func bootParticle(ctx context.Context, db *sql.DB, entry registry.Entry, cliMoun
 	// deletes the temp dirs.
 	mountMap, mountCleanup, err := resolveMounts(ctx, entry.Name, entry.Particle, mountBackend.Scoped(entry.Name), cliMounts)
 	if err != nil {
-		_ = rt.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = engine.Close(ctx)
-		if cache != nil {
-			_ = cache.Close(ctx)
-		}
+		_ = rt.Close()
 		return nil, nil, err
 	}
 
@@ -186,26 +155,14 @@ func bootParticle(ctx context.Context, db *sql.DB, entry registry.Entry, cliMoun
 	)
 	if err != nil {
 		mountCleanup()
-		_ = rt.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = engine.Close(ctx)
-		if cache != nil {
-			_ = cache.Close(ctx)
-		}
+		_ = rt.Close()
 		return nil, nil, fmt.Errorf("instantiate: %w", err)
 	}
 
 	teardown := func() {
 		_ = p.Close(ctx)
 		mountCleanup()
-		_ = rt.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = engine.Close(ctx)
-		if cache != nil {
-			_ = cache.Close(ctx)
-		}
+		_ = rt.Close()
 	}
 	return p, teardown, nil
 }

@@ -9,7 +9,8 @@ import (
 	"fmt"
 	"hash"
 
-	gen "github.com/partite-ai/particles/internal/host/gen/particle/host/signing"
+	"github.com/partite-ai/watigo/component"
+	gen "github.com/partite-ai/particles/internal/bindings/particle/host/signing"
 )
 
 // Algorithms supported by the signing adapter. The set matches the
@@ -40,11 +41,7 @@ type signingAdapter struct {
 	store Store
 }
 
-var _ gen.Signing = (*signingAdapter)(nil)
-
-func newSigningAdapter(store Store) *signingAdapter {
-	return &signingAdapter{store: store}
-}
+var _ gen.Impl = (*signingAdapter)(nil)
 
 // Sign computes a MAC over data using the named credential's key.
 //
@@ -55,27 +52,27 @@ func newSigningAdapter(store Store) *signingAdapter {
 //	algorithm unrecognized            → invalid-input(message)
 //	key slot empty                    → not-configured
 //	(other Store errors)              → invalid-input(err.Error())
-func (a *signingAdapter) Sign(ctx context.Context, name string, data []uint8) (gen.ResultListU8SigningError, error) {
-	mac, errResult, ok := a.macFor(ctx, name)
-	if !ok {
-		return gen.ResultListU8SigningErrorErr{Value: errResult}, nil
+func (a *signingAdapter) Sign(ctx context.Context, name string, data []uint8) component.Result[[]uint8, gen.SigningError] {
+	m := a.macFor(ctx, name)
+	if m.IsErr {
+		return component.ResultError[[]uint8](m.Err)
 	}
-	mac.Write(data)
-	return gen.ResultListU8SigningErrorOk{Value: mac.Sum(nil)}, nil
+	m.Ok.Write(data)
+	return component.ResultOK[gen.SigningError](m.Ok.Sum(nil))
 }
 
 // Verify recomputes the MAC over data and constant-time compares it
 // against signature. Returns ok(true) on match, ok(false) on
 // mismatch (including length mismatch — hmac.Equal handles that
 // safely). Error variants mirror Sign.
-func (a *signingAdapter) Verify(ctx context.Context, name string, data []uint8, signature []uint8) (gen.ResultBoolSigningError, error) {
-	mac, errResult, ok := a.macFor(ctx, name)
-	if !ok {
-		return gen.ResultBoolSigningErrorErr{Value: errResult}, nil
+func (a *signingAdapter) Verify(ctx context.Context, name string, data []uint8, signature []uint8) component.Result[bool, gen.SigningError] {
+	m := a.macFor(ctx, name)
+	if m.IsErr {
+		return component.ResultError[bool](m.Err)
 	}
-	mac.Write(data)
-	expected := mac.Sum(nil)
-	return gen.ResultBoolSigningErrorOk{Value: hmac.Equal(expected, signature)}, nil
+	m.Ok.Write(data)
+	expected := m.Ok.Sum(nil)
+	return component.ResultOK[gen.SigningError](hmac.Equal(expected, signature))
 }
 
 // macFor resolves `name` (in the adapter's pre-bound particle
@@ -83,24 +80,24 @@ func (a *signingAdapter) Verify(ctx context.Context, name string, data []uint8, 
 // material, ready to .Write() data into. On failure it returns
 // the SigningError variant the caller should surface. Splitting
 // it out keeps Sign and Verify near-identical at the top level.
-func (a *signingAdapter) macFor(ctx context.Context, name string) (hash.Hash, gen.SigningError, bool) {
+func (a *signingAdapter) macFor(ctx context.Context, name string) component.Result[hash.Hash, gen.SigningError] {
 	desc, err := a.store.GetByName(ctx, name)
 	if err != nil {
 		if errors.Is(err, ErrNotFound) {
-			return nil, gen.SigningErrorNotConfigured{}, false
+			return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorNotConfigured{})
 		}
-		return nil, gen.SigningErrorInvalidInput{Value: err.Error()}, false
+		return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorInvalidInput{Value: err.Error()})
 	}
 	meta, ok := desc.Meta.(SigningKeyMeta)
 	if !ok {
-		return nil, gen.SigningErrorNotSigningKey{}, false
+		return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorNotSigningKey{})
 	}
 	newHash, ok := hashFor(meta.Algorithm)
 	if !ok {
-		return nil, gen.SigningErrorInvalidInput{
+		return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorInvalidInput{
 			Value: fmt.Sprintf("unsupported signing algorithm %q (supported: %s, %s)",
 				meta.Algorithm, AlgorithmHMACSHA256, AlgorithmHMACSHA512),
-		}, false
+		})
 	}
 	key, err := a.store.ReadSecret(ctx, desc.ID, SecretRoleKey)
 	if err != nil {
@@ -108,9 +105,9 @@ func (a *signingAdapter) macFor(ctx context.Context, name string) (hash.Hash, ge
 		// not-configured — without key material there's
 		// nothing to sign with.
 		if errors.Is(err, ErrNotFound) {
-			return nil, gen.SigningErrorNotConfigured{}, false
+			return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorNotConfigured{})
 		}
-		return nil, gen.SigningErrorInvalidInput{Value: err.Error()}, false
+		return component.ResultError[hash.Hash, gen.SigningError](gen.SigningErrorInvalidInput{Value: err.Error()})
 	}
-	return hmac.New(newHash, key), nil, true
+	return component.ResultOK[gen.SigningError](hmac.New(newHash, key))
 }

@@ -13,9 +13,9 @@ import (
 // prefix stripped before delegating.
 //
 // Used by the python runtime to expose the embedded CPython stdlib
-// at /usr/local/lib/python3.14 and the user's bundle at
+// at /usr/local/lib/python3.X and the user's bundle at
 // /particle/bundle.py simultaneously, served from a single fs.FS
-// handed to wacogo's preopens.NewFSPreopens.
+// handed to watigo's wasi as a preopen.
 type mountedFS struct {
 	mounts map[string]fs.FS // mount path (forward-slash, no leading "/") → backing fs
 }

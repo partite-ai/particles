@@ -9,11 +9,11 @@ import (
 	"testing"
 	"testing/fstest"
 
-	"github.com/partite-ai/wacogo"
-
+	"github.com/partite-ai/watigo"
 	"github.com/partite-ai/particles/credentials"
 	credmem "github.com/partite-ai/particles/credentials/memory"
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 	"github.com/partite-ai/particles/kv"
 	kvmem "github.com/partite-ai/particles/kv/memory"
 	"github.com/partite-ai/particles/runtime"
@@ -25,7 +25,7 @@ import (
 func buildParticle(t *testing.T, source string) *build.Result {
 	t.Helper()
 	src := fstest.MapFS{"Particlefile.ts": &fstest.MapFile{Data: []byte(source)}}
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source:      src,
 		NoTypeCheck: true,
 	})
@@ -40,29 +40,8 @@ func buildParticle(t *testing.T, source string) *build.Result {
 // callers pass straight into Runtime.NewParticle.
 func newRuntime(t *testing.T, ctx context.Context) (*runtime.Runtime, credentials.Store, kv.Store, func()) {
 	t.Helper()
-	e := wacogo.NewEngine(ctx)
-	credMgr, err := credentials.NewManager(ctx, credentials.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("credentials.NewManager: %v", err)
-	}
-	kvMgr, err := kv.NewManager(ctx, kv.ManagerConfig{Engine: e})
-	if err != nil {
-		t.Fatalf("kv.NewManager: %v", err)
-	}
-	rt, err := runtime.New(ctx, runtime.Config{
-		Engine:      e,
-		Credentials: credMgr,
-		KV:          kvMgr,
-	})
-	if err != nil {
-		t.Fatalf("runtime.New: %v", err)
-	}
-	cleanup := func() {
-		_ = rt.Close(ctx)
-		_ = credMgr.Close(ctx)
-		_ = kvMgr.Close(ctx)
-		_ = e.Close(ctx)
-	}
+	rt := newTestRuntimeCore(t)
+	cleanup := func() { _ = rt.Close() }
 	return rt, credmem.New().Scoped("test"), kvmem.New().Scoped("test"), cleanup
 }
 
@@ -577,16 +556,36 @@ func TestRuntime_Ping_Implemented(t *testing.T) {
 // -----------------------------------------------------------------------------
 
 func TestRuntime_New_RejectsMissingDeps(t *testing.T) {
-	ctx := context.Background()
-	e := wacogo.NewEngine(ctx)
-	defer e.Close(ctx)
+	e, err := watigo.NewEngine()
+	if err != nil {
+		t.Fatal(err)
+	}
 
-	if _, err := runtime.New(ctx, runtime.Config{}); err == nil {
+	if _, err := runtime.New(runtime.Config{}); err == nil {
 		t.Error("expected error for empty Config")
 	}
-	if _, err := runtime.New(ctx, runtime.Config{Engine: e}); err == nil {
+	if _, err := runtime.New(runtime.Config{Engine: e}); err == nil {
 		t.Error("expected error for missing managers")
 	}
+}
+
+// newTestRuntimeCore makes a runtime on a fresh engine, compiling
+// through the tests' wasm cache.
+func newTestRuntimeCore(t *testing.T) *runtime.Runtime {
+	t.Helper()
+	e, err := watigo.NewEngine()
+	if err != nil {
+		t.Fatalf("watigo.NewEngine: %v", err)
+	}
+	rt, err := runtime.New(runtime.Config{
+		Engine:      e,
+		CacheDir:    testcache.Dir(t),
+		Credentials: credentials.NewManager(credentials.ManagerConfig{}),
+	})
+	if err != nil {
+		t.Fatalf("runtime.New: %v", err)
+	}
+	return rt
 }
 
 func TestRuntime_NewParticle_RejectsBadFS(t *testing.T) {
@@ -659,4 +658,51 @@ func TestRuntime_CallTool_ValidatesOutputSchema(t *testing.T) {
 			t.Errorf("message = %q, want it to name the output schema", te.Message)
 		}
 	})
+}
+
+// CJS code in a bundle that require()s a Node builtin at load time
+// (google-auth-library's `require("child_process")`, say) needs the
+// bundle to declare its own `require`: the JS runtime gives an ES
+// module none, so esbuild's shim threw "Dynamic require of ... is not
+// supported" before the particle could load.
+func TestRuntime_BundledCJS_RequiresBuiltin(t *testing.T) {
+	ctx := context.Background()
+	src := fstest.MapFS{
+		"Particlefile.ts": &fstest.MapFile{Data: []byte(`import dep from "./dep.cjs";
+export default {
+  name: "cjs-require",
+  description: "CJS dependency that requires a builtin.",
+  version: "0.1.0",
+  capabilities: {},
+  tools: {
+    probe: {
+      description: "Report what the CJS dependency loaded",
+      inputSchema: { type: "object", properties: {} },
+      handler: async () => dep,
+    },
+  },
+};`)},
+		"dep.cjs": &fstest.MapFile{Data: []byte(`const childProcess = require("child_process");
+const os = require("os");
+module.exports = { spawn: typeof childProcess.spawn, eol: JSON.stringify(os.EOL) };
+`)},
+	}
+	res, err := build.Build(ctx, build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
+	if err != nil {
+		t.Fatalf("build.Build: %v", err)
+	}
+	rt, credStore, kvStore, cleanup := newRuntime(t, ctx)
+	defer cleanup()
+	p, err := rt.NewParticle(ctx, res.Particle, credStore, kvStore, nil)
+	if err != nil {
+		t.Fatalf("NewParticle: %v", err)
+	}
+	defer p.Close(ctx)
+	got, err := p.CallTool(ctx, "probe", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	if !strings.Contains(string(got), `"spawn":"function"`) {
+		t.Errorf("result = %s, want child_process.spawn to be a function", got)
+	}
 }

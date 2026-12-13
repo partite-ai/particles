@@ -12,7 +12,7 @@ import (
 	"strings"
 	"time"
 
-	"github.com/partite-ai/particles/internal/build/wacogo"
+	"github.com/partite-ai/particles/internal/build/components"
 	"github.com/partite-ai/particles/internal/memfs"
 	"github.com/partite-ai/particles/internal/pyscan"
 	"github.com/partite-ai/particles/runtime"
@@ -22,7 +22,7 @@ import (
 // buildJS, just with the Python-flavored components:
 //
 //	Phase 1: pyscan          (Go)                            — parse PEP 723 inline metadata
-//	Phase 2: pip-resolve     (pip-resolve.wasm)              — resolve + fetch pure-Python wheels
+//	Phase 2: pip-resolve     (pip-resolve.wasm)              — resolve + fetch wheels; prepare native libraries (particle-link)
 //	Phase 3: typecheck       (skipped)                       — Python typecheck is v2
 //	Phase 4: bundle          (Go, no-op)                     — copy Particlefile.py as bundle.py
 //	Phase 5: manifest-extract(runtime.IntrospectParticle)    — read `particle` dict from bundle.py
@@ -32,7 +32,7 @@ import (
 // keep the Particlefile.py as bundle.py and unpack the resolved wheels
 // alongside under `_deps/site-packages/`. The runtime adds that path to
 // sys.path at instantiation so user code can `import httpx` etc.
-func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, entry string) (*Result, error) {
+func buildPython(ctx context.Context, opts Options, comps *components.Components, entry string, rt buildRuntime) (*Result, error) {
 	// No warnings surface from the Python pipeline today (PEP 723
 	// parse, pip-resolve, introspect all binary pass/fail). When the
 	// resolver gets a "yanked-version warning" or similar, plumb
@@ -48,6 +48,7 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 	for _, d := range py.Dependencies {
 		phaseDetail(opts, PhaseImportScan, "declared %s", d)
 	}
+	phaseDetail(opts, PhaseImportScan, "runtime %s", rt.build)
 	phaseDone(opts, PhaseImportScan, "%d dep%s declared",
 		len(py.Dependencies), plural(len(py.Dependencies), "", "s"))
 
@@ -60,11 +61,12 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 	// PyPI wheels are all platform-tagged (cryptography, cffi, …).
 	// All the policy lives inside the wasm component; the host just
 	// passes the declared dep list.
-	var wheels []wacogo.PipResolvedWheel
+	var wheels []components.PipResolvedWheel
 	var depsFiles map[string][]byte
+	var nativeLibraries int
 	if py.HasBlock && len(py.Dependencies) > 0 {
 		phaseStart(opts, PhaseResolveAndFetch)
-		pr, err := comps.PipResolveAndFetch(ctx, py.Dependencies, pythonRuntimeVersion)
+		pr, err := comps.PipResolveAndFetch(ctx, py.Dependencies, rt.build.Version)
 		logs = appendLog(logs, PhaseResolveAndFetch, pr)
 		if err != nil {
 			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: err}
@@ -81,6 +83,17 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 		depsFiles, err = unpackWheels(opts, wheels)
 		if err != nil {
 			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: fmt.Errorf("unpack wheels: %w", err)}
+		}
+		// Native libraries are linked with the Python engine when the
+		// particle first runs; prepare them for it now, and fail the
+		// build here if they can't link.
+		n, err := comps.PrepareNativeLibraries(ctx, rt.build, depsFiles)
+		nativeLibraries = n
+		if err != nil {
+			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: fmt.Errorf("prepare native libraries: %w", err)}
+		}
+		if n > 0 {
+			phaseDetail(opts, PhaseResolveAndFetch, "prepared %d native librar%s", n, plural(n, "y", "ies"))
 		}
 		// Headline pinned versions inline — useful for spotting an
 		// unexpected resolution at a glance. Cap the list at a small
@@ -119,14 +132,17 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 	// particle:runtime/manifest export — same call shape and typed
 	// result as the JS path.
 	phaseStart(opts, PhaseManifestExtract)
-	extracted, err := comps.ExtractManifest(ctx, runtime.RuntimePython, stagingFS)
+	extracted, err := comps.ExtractManifest(ctx, rt.build.Spec(), stagingFS)
 	if err != nil {
 		return nil, &Error{Phase: PhaseManifestExtract, Logs: logs, Cause: err}
 	}
 	// Builder is the source of truth for `runtime` — the WIT record
 	// doesn't carry it. We dispatched into buildPython off the .py
-	// extension, so the value is fixed here.
-	extracted.Runtime = runtime.RuntimePython
+	// extension, so the language is fixed here. Native extensions are
+	// built for one CPython ABI, so a particle with any is pinned to
+	// the version it was built with ("python/3.14"); a pure-Python
+	// particle runs on the newest Python the host has ("python").
+	extracted.Runtime = rt.spec(nativeLibraries > 0)
 	// Python source isn't import-scanned for capability modules
 	// (pyscan parses PEP 723 only), so the kv cross-check below
 	// runs only for the JS path; nil means "skip scan-driven
@@ -146,7 +162,7 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 
 	// ---- Phase 6: assemble --------------------------------------------
 	phaseStart(opts, PhaseAssemble)
-	buildInfo, err := encodePythonBuildInfo(py, wheels)
+	buildInfo, err := encodePythonBuildInfo(py, wheels, rt.build)
 	if err != nil {
 		return nil, &Error{Phase: PhaseAssemble, Logs: logs, Cause: fmt.Errorf("encode build-info: %w", err)}
 	}
@@ -174,11 +190,10 @@ func buildPython(ctx context.Context, opts Options, comps *wacogo.Components, en
 	return result, nil
 }
 
-
 // summarizeWheels formats a short "<name> <ver>, <name> <ver>, …"
 // preview of the resolved wheel set, capping at `limit` entries so a
 // 30-wheel transitive closure doesn't blow out the line.
-func summarizeWheels(wheels []wacogo.PipResolvedWheel, limit int) string {
+func summarizeWheels(wheels []components.PipResolvedWheel, limit int) string {
 	if len(wheels) == 0 {
 		return "(none)"
 	}
@@ -192,14 +207,6 @@ func summarizeWheels(wheels []wacogo.PipResolvedWheel, limit int) string {
 	}
 	return strings.Join(parts, ", ")
 }
-
-// pythonRuntimeVersion is the CPython version baked into
-// particle-python-runtime.wasm via componentize-py. Threaded into the
-// resolver only as a hint — the resolver doesn't yet evaluate
-// environment markers based on it (see components/pip-resolve), so
-// it's informational for now. Keep in sync with the
-// `componentize-py python install 3.12` line in the Dockerfile.
-const pythonRuntimeVersion = "3.12"
 
 // -----------------------------------------------------------------------------
 // Artifact assembly helpers
@@ -217,7 +224,7 @@ const pythonRuntimeVersion = "3.12"
 // per wheel so the CLI's pretty/verbose reporters can render a bar
 // or a per-wheel log line during this loop (it dominates wall time
 // for particles with many transitive deps).
-func unpackWheels(opts Options, wheels []wacogo.PipResolvedWheel) (map[string][]byte, error) {
+func unpackWheels(opts Options, wheels []components.PipResolvedWheel) (map[string][]byte, error) {
 	const prefix = "_deps/site-packages/"
 	out := make(map[string][]byte)
 	for i, w := range wheels {
@@ -268,11 +275,12 @@ func unpackWheels(opts Options, wheels []wacogo.PipResolvedWheel) (map[string][]
 // runtime) and adds Python-specific blocks for declared and resolved
 // deps.
 type pythonBuildInfo struct {
-	BuildTime  string                   `json:"buildTime"`
-	RuntimeAPI string                   `json:"runtimeApi"`
-	Runtime    string                   `json:"runtime"`
-	PyDeps     []string                 `json:"pyDeps,omitempty"`
-	Resolved   []pythonBuildInfoResolve `json:"resolved,omitempty"`
+	BuildTime    string                   `json:"buildTime"`
+	RuntimeAPI   string                   `json:"runtimeApi"`
+	Runtime      string                   `json:"runtime"`
+	RuntimeBuild string                   `json:"runtimeBuild"`
+	PyDeps       []string                 `json:"pyDeps,omitempty"`
+	Resolved     []pythonBuildInfoResolve `json:"resolved,omitempty"`
 }
 
 type pythonBuildInfoResolve struct {
@@ -282,11 +290,12 @@ type pythonBuildInfoResolve struct {
 	Filename string `json:"filename"`
 }
 
-func encodePythonBuildInfo(py *pyscan.Result, wheels []wacogo.PipResolvedWheel) ([]byte, error) {
+func encodePythonBuildInfo(py *pyscan.Result, wheels []components.PipResolvedWheel, rb runtime.RuntimeBuild) ([]byte, error) {
 	info := pythonBuildInfo{
-		BuildTime:  time.Now().UTC().Format(time.RFC3339),
-		RuntimeAPI: runtimeAPIVersion,
-		Runtime:    "python",
+		BuildTime:    time.Now().UTC().Format(time.RFC3339),
+		RuntimeAPI:   runtimeAPIVersion,
+		Runtime:      "python",
+		RuntimeBuild: rb.String(),
 	}
 	if py != nil {
 		info.PyDeps = append(info.PyDeps, py.Dependencies...)
@@ -320,7 +329,7 @@ type pythonLockfileEntry struct {
 	Filename string `json:"filename"`
 }
 
-func encodePythonLockfile(wheels []wacogo.PipResolvedWheel) ([]byte, error) {
+func encodePythonLockfile(wheels []components.PipResolvedWheel) ([]byte, error) {
 	if len(wheels) == 0 {
 		return nil, nil
 	}

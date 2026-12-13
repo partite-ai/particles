@@ -6,7 +6,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/internal/osmount"
 )
@@ -22,13 +22,13 @@ func newRoot(t *testing.T) (*osmount.FS, string) {
 	return fsys, dir
 }
 
-func openRootDir(t *testing.T, fsys *osmount.FS) preopens.OpenAter {
+func openRootDir(t *testing.T, fsys *osmount.FS) wasi.OpenAter {
 	t.Helper()
 	f, err := fsys.Open(".")
 	if err != nil {
 		t.Fatalf("Open .: %v", err)
 	}
-	oa, ok := f.(preopens.OpenAter)
+	oa, ok := f.(wasi.OpenAter)
 	if !ok {
 		t.Fatal("root dir is not OpenAter")
 	}
@@ -55,7 +55,7 @@ func TestWriteReadRoundtrip(t *testing.T) {
 func TestMkdirNestedUnlink(t *testing.T) {
 	fsys, dir := newRoot(t)
 	oa := openRootDir(t, fsys)
-	if err := oa.(preopens.MkdirAter).MkdirAt("sub", 0o755); err != nil {
+	if err := oa.(wasi.MkdirAter).MkdirAt("sub", 0o755); err != nil {
 		t.Fatalf("mkdir: %v", err)
 	}
 	f, err := oa.OpenAt("sub/x.txt", os.O_CREATE|os.O_WRONLY, 0o644)
@@ -66,7 +66,7 @@ func TestMkdirNestedUnlink(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(dir, "sub", "x.txt")); err != nil {
 		t.Fatalf("stat nested: %v", err)
 	}
-	if err := oa.(preopens.UnlinkAter).UnlinkAt("sub/x.txt"); err != nil {
+	if err := oa.(wasi.UnlinkAter).UnlinkAt("sub/x.txt"); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	if _, err := os.Stat(filepath.Join(dir, "sub", "x.txt")); !os.IsNotExist(err) {

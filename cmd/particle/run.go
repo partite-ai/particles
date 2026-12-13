@@ -8,9 +8,7 @@ import (
 
 	"github.com/spf13/cobra"
 	"github.com/spf13/pflag"
-	"github.com/tetratelabs/wazero/experimental"
 
-	"github.com/partite-ai/particles/internal/memory"
 	regsqlite "github.com/partite-ai/particles/registry/sqlite"
 	"github.com/partite-ai/particles/runtime"
 )
@@ -69,8 +67,6 @@ func runRun(cmd *cobra.Command, args []string, dbPath string, mountFlags []strin
 		return err
 	}
 	defer db.Close()
-
-	ctx = experimental.WithMemoryAllocator(ctx, memory.NewMemoryAllocator())
 
 	reg, err := regsqlite.New(ctx, db)
 	if err != nil {

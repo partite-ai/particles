@@ -29,6 +29,9 @@ var plaintextMarker = []byte("particle:plaintext:v1\n")
 type PlaintextSealer struct{}
 
 func (PlaintextSealer) Seal(plaintext []byte) ([]byte, error) {
+	if err := checkSecretSize(plaintext); err != nil {
+		return nil, err
+	}
 	out := make([]byte, 0, len(plaintextMarker)+len(plaintext))
 	out = append(out, plaintextMarker...)
 	out = append(out, plaintext...)

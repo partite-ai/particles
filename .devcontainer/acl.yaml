@@ -59,6 +59,9 @@ default:
         - pypi.org
         - files.pythonhosted.org
 
+        # CPython source release (make python-lib)
+        - www.python.org
+
         # SQLite amalgamation source (python-runtime-v2 libpython build —
         # the _sqlite3 C extension links against a static libsqlite3.a we
         # cross-compile from this tarball).

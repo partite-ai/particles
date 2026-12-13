@@ -3,9 +3,9 @@
 ///
 ///   - JS particles run inside particle-js-runtime.wasm (QuickJS),
 ///     which exports these interfaces and dispatches to user JS.
-///   - Python particles run inside particle-python-runtime.wasm
-///     (CPython), exporting the same interfaces and dispatching to
-///     user Python.
+///   - Python particles run inside the Python engine (CPython, linked
+///     with the particle's native libraries), exporting the same
+///     interfaces and dispatching to user Python.
 ///   - Native WASM particles ARE the implementing component — they
 ///     export these interfaces directly, no shared runtime image.
 ///

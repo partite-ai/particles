@@ -203,8 +203,8 @@ func (s *stringSliceVar) String() string {
 	}
 	return strings.Join(s.vals, ",")
 }
-func (s *stringSliceVar) Set(v string) error  { s.vals = append(s.vals, v); return nil }
-func (s *stringSliceVar) Type() string        { return "stringSlice" }
+func (s *stringSliceVar) Set(v string) error { s.vals = append(s.vals, v); return nil }
+func (s *stringSliceVar) Type() string       { return "stringSlice" }
 
 type int64SliceVar struct{ vals []int64 }
 

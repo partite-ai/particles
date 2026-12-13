@@ -64,6 +64,7 @@ async fn resolve_and_fetch_async(
         link_packages: Default::default(),
         newest_dependency_date_options: Default::default(),
         overrides: Default::default(),
+        trust_policy: Default::default(),
     };
 
     let snapshot = NpmResolutionSnapshot::new(Default::default());
@@ -138,15 +139,14 @@ async fn resolve_and_fetch_async(
 // -----------------------------------------------------------------------------
 
 async fn http_get(url: &str, accept: Option<&str>) -> Result<Vec<u8>, InstallerError> {
-    use wstd::http::{Client, Method, Request};
-    use wstd::io::{empty, AsyncRead};
+    use wstd::http::{Body, Client, Method, Request};
 
     let mut builder = Request::builder().method(Method::GET).uri(url);
     if let Some(accept) = accept {
         builder = builder.header("Accept", accept);
     }
     let request = builder
-        .body(empty())
+        .body(Body::empty())
         .map_err(|e| InstallerError::NetworkError(format!("build req {url}: {e}")))?;
 
     let mut response = Client::new()
@@ -161,12 +161,12 @@ async fn http_get(url: &str, accept: Option<&str>) -> Result<Vec<u8>, InstallerE
         )));
     }
 
-    let mut buf = Vec::new();
-    response
+    let buf = response
         .body_mut()
-        .read_to_end(&mut buf)
+        .bytes_contents()
         .await
-        .map_err(|e| InstallerError::NetworkError(format!("read body {url}: {e}")))?;
+        .map_err(|e| InstallerError::NetworkError(format!("read body {url}: {e}")))?
+        .to_vec();
     Ok(buf)
 }
 

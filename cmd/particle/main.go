@@ -96,7 +96,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 	// gets profiled by the same code path; stopped by the caller
 	// (main) so error paths still flush their data.
 	var (
-		profile     string
+		profile      string
 		profileFlush func()
 	)
 	root.PersistentFlags().StringVar(&profile, "profile", "", "Write CPU + heap pprof profiles with this prefix")
@@ -124,6 +124,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 		newPingCmd(),
 		newReconfigureCmd(),
 		newRunCmd(),
+		newRuntimeCmd(),
 		newServeMCPCmd(),
 		newUnmountCmd(),
 	)

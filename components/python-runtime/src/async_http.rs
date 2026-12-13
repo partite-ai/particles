@@ -56,12 +56,12 @@ enum HttpState {
     AwaitingResponse { future: h_types::FutureIncomingResponse },
     /// Headers received; draining the response body. `stream` is the
     /// active InputStream; pollable comes from `stream.subscribe()`.
-    /// `body_keep_alive` MUST stay alive while `stream` is in use —
+    /// `_body_keep_alive` MUST stay alive while `stream` is in use —
     /// dropping the IncomingBody invalidates the InputStream.
     ReadingBody {
         status: u16,
         headers: Vec<(String, Vec<u8>)>,
-        body_keep_alive: h_types::IncomingBody,
+        _body_keep_alive: h_types::IncomingBody,
         stream: h_streams::InputStream,
         buf: Vec<u8>,
     },
@@ -320,7 +320,7 @@ fn advance_awaiting(h: u32) -> PyResult<u32> {
             HttpState::ReadingBody {
                 status,
                 headers,
-                body_keep_alive: incoming_body,
+                _body_keep_alive: incoming_body,
                 stream,
                 buf: Vec::new(),
             },

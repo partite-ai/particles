@@ -4,14 +4,14 @@ Thanks for your interest. This file covers the legal terms under which
 contributions are accepted; see the README for everything else (build,
 test, project layout).
 
-Particles is licensed to the public under
-**GPL-3.0-or-later** ([LICENSE](LICENSE)). This file does **not**
+Particles is licensed to the public under the
+**Apache License 2.0** ([LICENSE](LICENSE)). This file does **not**
 change that: the public license stays as it is.
 
 What this file does is define the terms under which you grant rights
 to the maintainer when you contribute, so the project can both stay
-GPL-3.0-or-later for the public **and** be used by the maintainer in
-their own (including proprietary) products.
+Apache-2.0 for the public **and** be used by the maintainer in their
+own products under whatever terms they choose.
 
 ## How to sign off your commits (DCO)
 
@@ -119,9 +119,9 @@ choosing**, including proprietary, commercial, or other non-open-source
 terms, with or without further consideration to you. This grant
 exists so the Maintainer can use, sublicense, and distribute the
 project — including your contribution — as part of the Maintainer's
-own products and services without being limited to GPL-3.0-or-later.
-The Maintainer's public release of the project remains under
-GPL-3.0-or-later; this grant gives the Maintainer additional,
+own products and services without being limited to the Apache License
+2.0. The Maintainer's public release of the project remains under the
+Apache License 2.0; this grant gives the Maintainer additional,
 parallel rights, not a substitute for the public license.
 
 You represent that you are legally entitled to grant the above

@@ -104,6 +104,12 @@ func runServeMCP(cmd *cobra.Command, target, dbPath string, includes, excludes, 
 		Version: entry.Version,
 	}, nil)
 
+	// A Particle runs one call at a time, but the MCP SDK handles
+	// requests concurrently, so calls take turns. turn is a mutex
+	// whose waiters can give up: a request cancelled while it waits
+	// leaves the queue.
+	turn := make(chan struct{}, 1)
+
 	for _, td := range tools {
 		// Register each particle tool with its raw JSON-Schema
 		// input (and optional output) definition. The runtime
@@ -127,7 +133,13 @@ func runServeMCP(cmd *cobra.Command, target, dbPath string, includes, excludes, 
 				// expects a JSON object.
 				args = []byte("{}")
 			}
+			select {
+			case turn <- struct{}{}:
+			case <-ctx.Done():
+				return nil, ctx.Err()
+			}
 			out, err := p.CallTool(ctx, td.Name, args)
+			<-turn
 			if err != nil {
 				// Tool-side error: pack into the result
 				// with IsError, not as a protocol error,

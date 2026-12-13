@@ -105,7 +105,7 @@ A typical MCP-client config (Claude Desktop, Cursor, etc.) wires the particle in
 
 | Command | What it does |
 |---|---|
-| `particle build [--pack]` | Build the particle in CWD. Default: register it. `--pack` writes a `<name>-<version>.particle` archive instead. |
+| `particle build [--pack] [--runtime python/3.14]` | Build the particle in CWD. Default: register it. `--pack` writes a `<name>-<version>.particle` archive instead. Builds with the newest runtime of the particle's language available locally; `--runtime` picks one. |
 | `particle import <file-or-url>` | Read an archive produced by `--pack`, run it through the same setup flow, and register it. |
 | `particle list` / `ls` | List every registered particle and its configured auth method. |
 | `particle delete <name>[@version]` / `rm` | Remove a registered particle. Without `@version`: every version. |
@@ -116,9 +116,16 @@ A typical MCP-client config (Claude Desktop, Cursor, etc.) wires the particle in
 | `particle builder-mcp` | Stdio MCP server that exposes particle-authoring tools to an LLM client — build a particle from source, fetch the authoring guide for a language, and pull bundled example Particlefiles by name. |
 | `particle mount <name>[@version] [<mount> <host-path>]` | With just a particle name, list its declared mounts and current mappings. With a mount name + host path, save a persistent mapping. |
 | `particle unmount <name>[@version] <mount>` | Remove a saved mount mapping. |
+| `particle runtime list [--available]` / `install <runtime>` / `update [runtime]` | List the language runtimes available locally (or in the runtime index), install one (`python/3.14`, or `python` for the newest), or install the newest builds of the versions you have (all of them, or just `python/3.15`). See [Runtimes](#runtimes). |
 | `particle link [--mount n=p] [--trace-http=lvl] <name>[@version][/tool] <path>` | Create a small executable at `<path>` that runs `particle run <name>`, forwarding its arguments — a sh shim on Unix, a launcher `.exe` on Windows. Append `/tool` to bind a single tool. Pre-tool `particle run` flags supplied at link time (`--mount`, `--trace-http`) are baked into the link; `--mount` is validated against the manifest and the host path. |
 
 Version is optional anywhere it appears — omitted resolves to the highest registered semver.
+
+## Runtimes
+
+A particle runs on a language runtime: Python (CPython) or JS (QuickJS). `particle` has the newest of each built in. Other Python versions, and newer builds of a version (with fixes), are installed with `particle runtime install` from a signed index; an installed build newer than the built-in one takes its place.
+
+The manifest's `runtime` names one: `python`, or `python/3.14`. A Python particle with native extensions is built for one CPython ABI, so `particle build` pins it to the version it was built with (`python/3.15`); any other particle names only its language and runs on the newest runtime of it the host has. `particle build --runtime python/3.14` builds with (and pins) a version.
 
 ## Capabilities at a glance
 
@@ -205,21 +212,24 @@ Particles are in active development. On the roadmap:
 
 ## Building the project
 
-The `particle` binary embeds five WebAssembly components: three build-pipeline helpers (npm resolution, pip resolution, TypeScript type-check) and two runtimes (JS via QuickJS, Python via CPython). To rebuild the components you'll need:
+The `particle` binary embeds WebAssembly components: three build-pipeline helpers (npm resolution, pip resolution, TypeScript type-check), the JS runtime (QuickJS), the newest Python runtime (CPython), and particle-link, which links Python's native extensions. The built components are committed, so a plain `go build` needs none of this; to rebuild them (Linux or macOS, x86_64 or arm64) you'll need:
 
 - Go 1.26+
-- Rust + the `wasm32-wasip2` target
-- [`wasm-rquickjs`](https://github.com/wasm-rquickjs/wasm-rquickjs) (JS runtime + typecheck)
-- The [WASI SDK](https://github.com/WebAssembly/wasi-sdk) at `/opt/wasi-sdk` (override with `WASI_SDK_PATH`) — `make python-lib` builds CPython 3.14 from source into a `wasm32-wasip2` library against its clang + sysroot, which the Python runtime component links in
-- A host C toolchain + `make` (the CPython build also compiles a native host interpreter to bootstrap the cross-build)
+- [rustup](https://rustup.rs) — the Makefile installs the toolchains and `wasm32-wasip2` target it needs
 - Node + npm (the typecheck wasm bundles the TypeScript compiler)
+- `curl`, `make`, and a host C toolchain (`make python-lib` compiles a native CPython to bootstrap the cross-build)
 
-You may find the included devcontainer useful.
+Everything else is pinned in the `Makefile` and downloaded into `~/.cache/particle` on first use (`make tools` fetches it up front): the [WASI SDK](https://github.com/WebAssembly/wasi-sdk), [`wasm-rquickjs`](https://github.com/wasm-rquickjs/wasm-rquickjs), `wasm-tools`, `esbuild`, and the CPython source of each supported Python version, which `make python-lib PYTHON=3.14` builds into a `wasm32-wasip2` library for the Python runtime. Set `PARTICLE_CACHE` to put that cache elsewhere, or pass `WASI_SDK_PATH=<dir>` to use a WASI SDK you already have.
+
+The included devcontainer works too, but isn't required.
 
 ```sh
-make            # builds every wasm component and copies them into the embed dirs
+make                  # builds every wasm component into dist/
+make embed runtime-embed   # ...and copies them into the go:embed dirs
 go build -o particle ./cmd/particle
 ```
+
+`make runtime-archive RUNTIME=python/3.14` builds an installable runtime archive; [`RELEASING-RUNTIMES.md`](RELEASING-RUNTIMES.md) covers adding versions, patching one, and publishing the signed index.
 
 ## Status
 
@@ -227,7 +237,7 @@ Early. APIs, on-disk formats, and the credential setup flow may change as the pr
 
 ## License
 
-Particles is licensed under **GPL-3.0-or-later** — see [`LICENSE`](LICENSE).
+Particles is licensed under the **Apache License 2.0** — see [`LICENSE`](LICENSE).
 
 The shipped binary includes third-party software (CPython, QuickJS, TypeScript, a long list of Go and Rust modules, …); each component's license and the attribution required to redistribute the binary is inventoried in [`THIRD_PARTY_LICENSES/`](THIRD_PARTY_LICENSES/README.md).
 

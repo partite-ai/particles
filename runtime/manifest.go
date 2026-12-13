@@ -19,13 +19,14 @@ type Manifest struct {
 	Name        string `json:"name"`
 	Description string `json:"description"`
 	Version     string `json:"version"`
-	// Runtime selects which engine the host instantiates for this
-	// particle: the QuickJS-based JS runtime (`"js"`) or the
-	// CPython-based Python runtime (`"python"`). Omitted /
-	// empty-string is treated as `"js"` so manifests authored
-	// before the field existed keep working. Use ResolvedRuntime
-	// to read the effective value with defaulting applied.
-	Runtime      RuntimeKind           `json:"runtime,omitempty"`
+	// Runtime selects the language runtime the host instantiates for
+	// this particle: `"js"`, `"python"` or `"wasm"`, optionally pinned
+	// to a version as `"python/3.14"` (see [RuntimeSpec]). Unpinned
+	// runs on the newest runtime of the language the host has.
+	// Omitted / empty-string is treated as `"js"` so manifests
+	// authored before the field existed keep working. Use
+	// ResolvedRuntime to read the effective language.
+	Runtime      RuntimeSpec           `json:"runtime,omitempty"`
 	Capabilities Capabilities          `json:"capabilities"`
 	Credentials  map[string]Credential `json:"credentials,omitempty"`
 	Tools        []ManifestTool        `json:"tools"`
@@ -37,8 +38,8 @@ type Manifest struct {
 // picks which embedded wasm to instantiate based on the same value
 // at run time.
 //
-// `js` and `python` reference shared, preloaded runtime images
-// (particle-js-runtime.wasm / particle-python-runtime.wasm). `wasm`
+// `js` and `python` reference shared runtime images
+// (particle-js-runtime.wasm / the Python engine's modules). `wasm`
 // has no shared image — the particle's own component IS the runtime,
 // loaded from particle.wasm in the artifact at instantiation time.
 type RuntimeKind string
@@ -54,10 +55,71 @@ const (
 // engine should go through this rather than reading Runtime
 // directly, so a future default change is a single edit.
 func (m Manifest) ResolvedRuntime() RuntimeKind {
+	return m.ResolvedRuntimeSpec().Kind()
+}
+
+// ResolvedRuntimeSpec returns the effective RuntimeSpec, treating an
+// empty value as RuntimeJS.
+func (m Manifest) ResolvedRuntimeSpec() RuntimeSpec {
 	if m.Runtime == "" {
-		return RuntimeJS
+		return RuntimeSpec(RuntimeJS)
 	}
 	return m.Runtime
+}
+
+// RuntimeSpec names a language runtime, optionally pinned to a version:
+// "python" (the newest Python runtime available) or "python/3.14". A
+// built particle pins its version only when it has to: a Python
+// particle with native extensions, built for one CPython ABI.
+type RuntimeSpec string
+
+// Kind is the spec's language.
+func (s RuntimeSpec) Kind() RuntimeKind {
+	k, _, _ := strings.Cut(string(s), "/")
+	return RuntimeKind(k)
+}
+
+// Version is the spec's version, or "" when it names no version.
+func (s RuntimeSpec) Version() string {
+	_, v, _ := strings.Cut(string(s), "/")
+	return v
+}
+
+// ParseRuntimeSpec parses and validates a runtime spec.
+func ParseRuntimeSpec(s string) (RuntimeSpec, error) {
+	spec := RuntimeSpec(s)
+	if err := spec.validate(); err != nil {
+		return "", err
+	}
+	return spec, nil
+}
+
+func (s RuntimeSpec) validate() error {
+	switch s.Kind() {
+	case RuntimeJS, RuntimePython:
+	case RuntimeWasm:
+		if strings.Contains(string(s), "/") {
+			return fmt.Errorf("runtime %q: a wasm particle is its own runtime and has no version", s)
+		}
+	default:
+		return fmt.Errorf("unknown runtime %q (want one of: %q, %q, %q, optionally with /<version>)", s, RuntimeJS, RuntimePython, RuntimeWasm)
+	}
+	if strings.Contains(string(s), "/") && !validRuntimeVersion(s.Version()) {
+		return fmt.Errorf("runtime %q: version must be dot-separated numbers, as in %s/3.14", s, s.Kind())
+	}
+	return nil
+}
+
+func validRuntimeVersion(v string) bool {
+	if v == "" {
+		return false
+	}
+	for _, part := range strings.Split(v, ".") {
+		if part == "" || strings.Trim(part, "0123456789") != "" || len(part) > 9 {
+			return false
+		}
+	}
+	return true
 }
 
 // Capabilities holds the runtime-policy-relevant declarations.
@@ -345,11 +407,10 @@ func ParseManifest(r io.Reader) (Manifest, error) {
 	if m.Version == "" {
 		return Manifest{}, errors.New("manifest is missing version")
 	}
-	switch m.Runtime {
-	case "", RuntimeJS, RuntimePython, RuntimeWasm:
-		// ok — empty defaults to JS via ResolvedRuntime
-	default:
-		return Manifest{}, fmt.Errorf("manifest: unknown runtime %q (want one of: %q, %q, %q)", m.Runtime, RuntimeJS, RuntimePython, RuntimeWasm)
+	if m.Runtime != "" { // empty defaults to JS via ResolvedRuntime
+		if err := m.Runtime.validate(); err != nil {
+			return Manifest{}, fmt.Errorf("manifest: %w", err)
+		}
 	}
 	if err := validateFilesystem(m.Capabilities.Filesystem); err != nil {
 		return Manifest{}, fmt.Errorf("manifest: %w", err)

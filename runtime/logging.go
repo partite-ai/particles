@@ -4,17 +4,8 @@ import (
 	"context"
 	"log"
 
-	"github.com/partite-ai/wacogo"
-	"github.com/partite-ai/wacogo/host"
-
-	gen "github.com/partite-ai/particles/internal/host/gen/wasi/logging/logging"
+	gen "github.com/partite-ai/particles/internal/bindings/wasi/logging/logging"
 )
-
-// loggingInterfaceName is the WIT id wasm-rquickjs imports its
-// console.* sink from. Re-exported from the generated bindings
-// so the runtime wiring uses a single source of truth — change
-// the WIT and the constant moves with it.
-const loggingInterfaceName = gen.InterfaceName
 
 // LogLevel mirrors the wasi:logging/logging `level` enum. Used
 // by [LogCallback] to discriminate the severity of a log
@@ -58,24 +49,9 @@ func DefaultLogCallback(_ context.Context, level LogLevel, scope, message string
 	log.Printf("[%s] %s: %s", level, scope, message)
 }
 
-// newLoggingHost returns a host instance satisfying
-// wasi:logging/logging by forwarding every `log` call to cb.
-// When cb is nil the host wires a no-op — wasm-rquickjs's
-// bundled console.* still needs the import to be satisfied, but
-// the host has no interest in the output.
-//
-// Goes through the generated [gen.Factory] / [loggingImpl]
-// pattern so the wiring matches every other host capability;
-// no hand-rolled stack decoding or memory reads on this path.
-func newLoggingHost(ctx context.Context, e *wacogo.Engine, cb LogCallback, opts ...host.InstantiateOption) (*host.ComponentInstance, error) {
-	fac, err := gen.NewFactory(ctx, e)
-	if err != nil {
-		return nil, err
-	}
-	return fac.NewInstance(ctx, &loggingImpl{cb: cb}, nil, opts...)
-}
-
-// loggingImpl implements the generated gen.Logging interface.
+// loggingImpl implements wasi:logging/logging by forwarding every
+// `log` call to cb. The JS runtime's bundled console.* needs the
+// import satisfied whether or not the host wants the output.
 // Mostly a thin shim: convert the generated [gen.Level] enum to
 // our public [LogLevel] string and call cb. A nil cb is a
 // no-op so the import can be satisfied without forcing every
@@ -84,12 +60,11 @@ type loggingImpl struct {
 	cb LogCallback
 }
 
-func (l *loggingImpl) Log(ctx context.Context, level gen.Level, scope string, message string) error {
+func (l *loggingImpl) Log(ctx context.Context, level gen.Level, scope string, message string) {
 	if l.cb == nil {
-		return nil
+		return
 	}
 	l.cb(ctx, levelFromGen(level), scope, message)
-	return nil
 }
 
 // levelFromGen maps the witgen-emitted enum back to the public

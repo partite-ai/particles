@@ -1,0 +1,206 @@
+# Runtimes workflow: builds one language runtime archive, then signs
+# it into the runtime index and publishes both to the `runtimes`
+# release, which `particle runtime install` reads. Trigger it by hand
+# (Actions → Runtimes → Run workflow) with the runtime to publish,
+# e.g. python/3.14. See RELEASING-RUNTIMES.md.
+#
+# The two jobs are split so the signing key is never in a job that
+# runs third-party build code:
+#
+#   build    builds the archive from source (downloads CPython, crates,
+#            npm packages, the WASI SDK, ...) and tests it. No secrets,
+#            read-only token.
+#   publish  runs only this repo's tools/runtime-index on the archive
+#            build produced. It runs in the `runtime-signing`
+#            environment, which holds the RUNTIME_INDEX_SIGNING_KEY
+#            secret. Configure that environment (Settings →
+#            Environments) with required reviewers and deployment
+#            limited to the main branch, so the key is only released
+#            to a reviewed run from main.
+#
+# Action pins: see test.yml header.
+name: Runtimes
+
+on:
+  workflow_dispatch:
+    inputs:
+      runtime:
+        description: 'Runtime to build and publish: python/<minor> (a version in the Makefile''s PYTHON_VERSIONS) or js/<version>'
+        required: true
+        type: string
+      test:
+        description: 'Test the archive before publishing (python: builds and runs a particle with native extensions from the particle wheels index)'
+        required: false
+        type: boolean
+        default: true
+
+permissions: {}
+
+# Publishes edit one shared index (its serial must only increase), so
+# never run two at once, and never cancel one midway.
+concurrency:
+  group: runtime-index
+  cancel-in-progress: false
+
+jobs:
+  build:
+    runs-on: ubuntu-latest
+    timeout-minutes: 120
+    permissions:
+      contents: read
+    outputs:
+      archive: ${{ steps.archive.outputs.name }}
+    steps:
+      - name: Validate runtime
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: |
+          set -euo pipefail
+          if ! printf '%s' "$RUNTIME" | grep -Eq '^(python/[0-9]+\.[0-9]+|js/[0-9]+)$'; then
+            echo "::error::runtime '$RUNTIME' is not python/<minor> or js/<version>"
+            exit 1
+          fi
+
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # actions/setup-go@v6.4.0
+        with:
+          go-version-file: go.mod
+          cache: false
+
+      - name: Set up Node
+        uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e # actions/setup-node@v6.4.0
+        with:
+          node-version: lts/*
+
+      # rustup, curl, make and a C toolchain come with the runner; the
+      # Makefile fetches the rest (pinned) into ~/.cache/particle.
+      - name: Build the archive
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: make runtime-archive RUNTIME="$RUNTIME"
+
+      - name: Find the archive
+        id: archive
+        run: |
+          set -euo pipefail
+          shopt -s nullglob
+          archives=(dist/runtimes/*.zip)
+          if [ ${#archives[@]} -ne 1 ]; then
+            echo "::error::expected one archive in dist/runtimes, found: ${archives[*]:-none}"
+            exit 1
+          fi
+          echo "name=$(basename "${archives[0]}")" >> "$GITHUB_OUTPUT"
+          ls -l "${archives[0]}"
+          sha256sum "${archives[0]}"
+
+      # Installs the archive through a signed test index, builds a
+      # particle with native extensions pinned to it, and runs it.
+      - name: Test the archive
+        if: inputs.test && startsWith(inputs.runtime, 'python/')
+        env:
+          RUNTIME: ${{ inputs.runtime }}
+        run: go test ./runtime/ -count=1 -v -run "TestPythonRuntime_NativeDeps_EndToEnd/^${RUNTIME}\$"
+
+      - name: Upload the archive
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # actions/upload-artifact@v7.0.2
+        with:
+          name: runtime-archive
+          path: dist/runtimes/${{ steps.archive.outputs.name }}
+          if-no-files-found: error
+          retention-days: 7
+
+  publish:
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    environment: runtime-signing
+    permissions:
+      # Create the `runtimes` release and upload its assets.
+      contents: write
+    env:
+      ARCHIVE: ${{ needs.build.outputs.archive }}
+      GH_TOKEN: ${{ github.token }}
+      GH_REPO: ${{ github.repository }}
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Set up Go
+        uses: actions/setup-go@4a3601121dd01d1626a1e23e37211e3254c1c06c # actions/setup-go@v6.4.0
+        with:
+          go-version-file: go.mod
+          # No cache restored into the job that holds the key.
+          cache: false
+
+      - name: Download the archive
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # actions/download-artifact@v8.0.2
+        with:
+          name: runtime-archive
+          path: dist/runtimes
+
+      # Start from the published index, so its serial only increases.
+      # A published archive is never replaced: a changed build is a new
+      # build number (PYTHON_<minor>_BUILD / JS_RUNTIME_BUILD).
+      - name: Fetch the published index
+        run: |
+          set -euo pipefail
+          if ! gh release view runtimes --json tagName >/dev/null 2>&1; then
+            echo "no runtimes release yet: starting a new index"
+            exit 0
+          fi
+          assets=$(gh release view runtimes --json assets --jq '.assets[].name')
+          if printf '%s\n' "$assets" | grep -Fxq "$ARCHIVE"; then
+            echo "::error::$ARCHIVE is already published; bump the build number to publish a new build"
+            exit 1
+          fi
+          if printf '%s\n' "$assets" | grep -Fxq index.json; then
+            gh release download runtimes -p index.json -D dist/runtimes
+            # The index we extend must be one particle accepts.
+            gh release download runtimes -p index.json.sig -D dist/runtimes
+            go run ./tools/runtime-index verify -index dist/runtimes/index.json
+          fi
+
+      - name: Add the archive to the index
+        run: go run ./tools/runtime-index add -index dist/runtimes/index.json "dist/runtimes/$ARCHIVE"
+
+      - name: Sign the index
+        env:
+          RUNTIME_INDEX_SIGNING_KEY: ${{ secrets.RUNTIME_INDEX_SIGNING_KEY }}
+        run: go run ./tools/runtime-index sign -index dist/runtimes/index.json -key env:RUNTIME_INDEX_SIGNING_KEY
+
+      # Against the keys particle trusts (runtime/runtime_keys.go): fails
+      # if the secret isn't one of them.
+      - name: Verify the signature
+        run: go run ./tools/runtime-index verify -index dist/runtimes/index.json
+
+      # The archive goes up before the index that names it, so the index
+      # never points at a missing archive.
+      - name: Publish
+        env:
+          TARGET: ${{ github.sha }}
+        run: |
+          set -euo pipefail
+          if ! gh release view runtimes --json tagName >/dev/null 2>&1; then
+            # --latest=false: the particle binary releases stay "latest".
+            gh release create runtimes \
+              --target "$TARGET" \
+              --title "Language runtimes" \
+              --latest=false \
+              --notes "Language runtime builds for \`particle runtime install\`, and the signed index listing them. See RELEASING-RUNTIMES.md."
+          fi
+          gh release upload runtimes "dist/runtimes/$ARCHIVE"
+          gh release upload runtimes --clobber dist/runtimes/index.json dist/runtimes/index.json.sig
+          {
+            echo "### Published \`$ARCHIVE\`"
+            echo
+            echo '```json'
+            cat dist/runtimes/index.json
+            echo '```'
+          } >> "$GITHUB_STEP_SUMMARY"

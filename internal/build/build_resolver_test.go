@@ -9,6 +9,7 @@ import (
 	"testing/fstest"
 
 	"github.com/partite-ai/particles/internal/build"
+	"github.com/partite-ai/particles/internal/testcache"
 )
 
 // The resolver phase makes real npm registry calls. Skip in -short
@@ -49,7 +50,7 @@ export default {
 		},
 	}
 
-	res, err := build.Build(context.Background(), build.Options{
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
 		Source: src,
 	})
 	if err != nil {
@@ -105,7 +106,7 @@ export default {
 `),
 		},
 	}
-	_, err := build.Build(context.Background(), build.Options{Source: src})
+	_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src})
 	if err != nil {
 		t.Fatalf("Build with untyped npm dep: %v", err)
 	}

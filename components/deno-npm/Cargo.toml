@@ -10,16 +10,16 @@ crate-type = ["cdylib"]
 
 [dependencies]
 # WIT bindings (export trait generation only — wasi:http imports come from wstd/wasip2)
-wit-bindgen = "0.39"
+wit-bindgen = "0.64"
 
 # npm resolver (pure logic, no HTTP). Pin deno_semver to the exact version
-# deno_npm asks for ("=0.9.1") so we don't end up with two semver crates and
+# deno_npm asks for ("=0.10.2") so we don't end up with two semver crates and
 # `PackageReq` types that don't unify.
-deno_npm = "0.59"
-deno_semver = "=0.9.1"
+deno_npm = "0.73"
+deno_semver = "=0.10.2"
 
 # HTTP / async stack on top of wasi:http
-wstd = { version = "0.5", default-features = false }
+wstd = { version = "0.6", default-features = false }
 
 # Serialization
 serde = { version = "1", features = ["derive"] }

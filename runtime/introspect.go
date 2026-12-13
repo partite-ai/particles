@@ -30,7 +30,7 @@ import (
 // pipeline knows this from the entry-point extension (.ts/.js → JS,
 // .py → Python). `sourceFS` carries the in-flight artifact: bundle.{js,py}
 // at the root, optional `_deps/site-packages/` for Python.
-func (r *Runtime) IntrospectParticle(ctx context.Context, kind RuntimeKind, sourceFS fs.FS) (*Manifest, error) {
+func (r *Runtime) IntrospectParticle(ctx context.Context, spec RuntimeSpec, sourceFS fs.FS) (*Manifest, error) {
 	if sourceFS == nil {
 		return nil, fmt.Errorf("runtime: IntrospectParticle: sourceFS is required")
 	}
@@ -39,7 +39,7 @@ func (r *Runtime) IntrospectParticle(ctx context.Context, kind RuntimeKind, sour
 	// NewParticle dispatch can pick the right wasm. The real
 	// manifest is what we're about to compute — it doesn't exist
 	// yet, so we don't read one off the user's source.
-	particleFS, err := synthesizeIntrospectFS(sourceFS, kind)
+	particleFS, err := synthesizeIntrospectFS(sourceFS, spec)
 	if err != nil {
 		return nil, fmt.Errorf("runtime: IntrospectParticle: prep FS: %w", err)
 	}
@@ -69,16 +69,16 @@ func (r *Runtime) IntrospectParticle(ctx context.Context, kind RuntimeKind, sour
 
 // synthesizeIntrospectFS walks `sourceFS` and returns a copy with a
 // minimal manifest.json overlaid at the root. The synthesized
-// manifest carries only the runtime kind — that's all NewParticle
+// manifest carries only the runtime spec — that's all NewParticle
 // reads at instantiate time for dispatch and host wiring.
 //
 // Materializing into a MapFS keeps the overlay cheap; the build
 // pipeline's source trees are bounded (KBs of source + at most a
 // few MB of pure-Python wheels).
-func synthesizeIntrospectFS(sourceFS fs.FS, kind RuntimeKind) (fs.FS, error) {
+func synthesizeIntrospectFS(sourceFS fs.FS, spec RuntimeSpec) (fs.FS, error) {
 	stub := fmt.Sprintf(
 		`{"name":"__introspect","version":"0.0.0","runtime":%q,"capabilities":{},"tools":[]}`,
-		kind,
+		spec,
 	)
 	out := memfs.FS{
 		"manifest.json": &memfs.File{Data: []byte(stub)},

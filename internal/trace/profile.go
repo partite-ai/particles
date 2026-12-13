@@ -4,8 +4,6 @@ package trace
 import (
 	"context"
 	"runtime/trace"
-
-	"github.com/partite-ai/wacogo"
 )
 
 type ctxKey struct{}
@@ -13,7 +11,10 @@ type regionHolder struct {
 	region *trace.Region
 }
 
-func TracedCall(ctx context.Context, name string, fn *wacogo.ExportedFunc, args ...wacogo.Val) ([]wacogo.Val, error) {
+// Call runs call, a call into wasm named name, as a trace task, with
+// regions for the time it spends in wasm and in host calls (which
+// StartHostCall and EndHostCall delimit).
+func Call(ctx context.Context, name string, call func(ctx context.Context) error) error {
 	taskCtx, task := trace.NewTask(ctx, "wasmcall-"+name)
 	defer task.End()
 
@@ -24,10 +25,12 @@ func TracedCall(ctx context.Context, name string, fn *wacogo.ExportedFunc, args 
 		holder.region.End()
 	}()
 
-	return fn.Call(taskCtx, args...)
+	return call(taskCtx)
 }
 
-func StartHostCall(ctx context.Context, name string) {
+// StartHostCall ends the wasm region of the call on ctx, if it is
+// traced, and starts a host call's.
+func StartHostCall(ctx context.Context) {
 	rhAny := ctx.Value(ctxKey{})
 	if rhAny == nil {
 		return
@@ -35,10 +38,10 @@ func StartHostCall(ctx context.Context, name string) {
 	regionHolder := rhAny.(*regionHolder)
 
 	regionHolder.region.End()
-	region := trace.StartRegion(ctx, "hostcall-"+name)
-	regionHolder.region = region
+	regionHolder.region = trace.StartRegion(ctx, "hostcall")
 }
 
+// EndHostCall ends the host call's region and resumes the wasm one.
 func EndHostCall(ctx context.Context) {
 	rhAny := ctx.Value(ctxKey{})
 	if rhAny == nil {
@@ -47,6 +50,5 @@ func EndHostCall(ctx context.Context) {
 	regionHolder := rhAny.(*regionHolder)
 
 	regionHolder.region.End()
-	region := trace.StartRegion(ctx, "wasm")
-	regionHolder.region = region
+	regionHolder.region = trace.StartRegion(ctx, "wasm")
 }

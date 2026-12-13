@@ -1,8 +1,9 @@
 // Package embedzstd reads zstd-compressed wasm artifacts baked into the
-// binary via go:embed. Single decompression call lives here so the
-// `runtime` and `internal/build/wacogo` packages don't each need to
-// know the artifact format — they just hand over the embed.FS plus
-// the path of a `.wasm.zst` and get the raw wasm bytes back.
+// binary via go:embed, or held in a runtime archive. Single
+// decompression call lives here so the `runtime` and
+// `internal/build/components` packages don't each need to know the
+// artifact format — they just hand over the FS plus the path of a
+// `.wasm.zst` and get the raw wasm bytes back.
 //
 // Pair this with tools/embedcompress, which writes the .wasm.zst
 // files at build time using the same klauspost/compress library.
@@ -10,9 +11,9 @@ package embedzstd
 
 import (
 	"bytes"
-	"embed"
 	"fmt"
 	"io"
+	"io/fs"
 
 	"github.com/klauspost/compress/zstd"
 )
@@ -20,8 +21,8 @@ import (
 // Read returns the decompressed contents of `path` inside `fs`. The
 // file is expected to be a klauspost/zstd stream — tools/embedcompress
 // is the only intended producer.
-func Read(fs embed.FS, path string) ([]byte, error) {
-	compressed, err := fs.ReadFile(path)
+func Read(fsys fs.FS, path string) ([]byte, error) {
+	compressed, err := fs.ReadFile(fsys, path)
 	if err != nil {
 		return nil, fmt.Errorf("read embedded %s: %w", path, err)
 	}

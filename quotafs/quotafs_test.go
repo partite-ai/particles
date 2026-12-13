@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/partite-ai/watigo/wasi"
 
 	"github.com/partite-ai/particles/internal/osmount"
 	"github.com/partite-ai/particles/quotafs"
@@ -26,13 +26,13 @@ func newQuota(t *testing.T, max int64) *quotafs.FS {
 	return q
 }
 
-func openRoot(t *testing.T, q *quotafs.FS) preopens.OpenAter {
+func openRoot(t *testing.T, q *quotafs.FS) wasi.OpenAter {
 	t.Helper()
 	root, err := q.Open(".")
 	if err != nil {
 		t.Fatalf("Open .: %v", err)
 	}
-	oa, ok := root.(preopens.OpenAter)
+	oa, ok := root.(wasi.OpenAter)
 	if !ok {
 		t.Fatal("root is not OpenAter")
 	}
@@ -87,7 +87,7 @@ func TestQuotaCreditBack(t *testing.T) {
 		t.Fatalf("used = %d, want 80", q.Used())
 	}
 
-	if err := f.(preopens.Truncater).Truncate(30); err != nil {
+	if err := f.(wasi.Truncater).Truncate(30); err != nil {
 		t.Fatalf("truncate: %v", err)
 	}
 	if q.Used() != 30 {
@@ -95,7 +95,7 @@ func TestQuotaCreditBack(t *testing.T) {
 	}
 	f.Close()
 
-	if err := oa.(preopens.UnlinkAter).UnlinkAt("a.txt"); err != nil {
+	if err := oa.(wasi.UnlinkAter).UnlinkAt("a.txt"); err != nil {
 		t.Fatalf("unlink: %v", err)
 	}
 	if q.Used() != 0 {

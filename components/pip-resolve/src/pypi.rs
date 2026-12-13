@@ -17,8 +17,7 @@
 
 use crate::Error;
 use serde::Deserialize;
-use wstd::http::{Client, Method, Request};
-use wstd::io::{empty, AsyncRead};
+use wstd::http::{Body, Client, Method, Request};
 
 const PYPI_BASE: &str = "https://pypi.org/pypi";
 
@@ -105,7 +104,7 @@ async fn http_get_json(url: &str) -> Result<Vec<u8>, Error> {
         .method(Method::GET)
         .uri(url)
         .header("Accept", "application/json")
-        .body(empty())
+        .body(Body::empty())
         .map_err(|e| Error::NetworkError(format!("build req {url}: {e}")))?;
 
     let mut response = Client::new()
@@ -118,12 +117,12 @@ async fn http_get_json(url: &str) -> Result<Vec<u8>, Error> {
         return Err(Error::NetworkError(format!("GET {url} -> HTTP {status}")));
     }
 
-    let mut buf = Vec::new();
-    response
+    let buf = response
         .body_mut()
-        .read_to_end(&mut buf)
+        .bytes_contents()
         .await
-        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?;
+        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?
+        .to_vec();
     Ok(buf)
 }
 
@@ -131,7 +130,7 @@ async fn http_get_raw(url: &str) -> Result<Vec<u8>, Error> {
     let request = Request::builder()
         .method(Method::GET)
         .uri(url)
-        .body(empty())
+        .body(Body::empty())
         .map_err(|e| Error::NetworkError(format!("build req {url}: {e}")))?;
 
     let mut response = Client::new()
@@ -144,12 +143,12 @@ async fn http_get_raw(url: &str) -> Result<Vec<u8>, Error> {
         return Err(Error::NetworkError(format!("GET {url} -> HTTP {status}")));
     }
 
-    let mut buf = Vec::new();
-    response
+    let buf = response
         .body_mut()
-        .read_to_end(&mut buf)
+        .bytes_contents()
         .await
-        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?;
+        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?
+        .to_vec();
     Ok(buf)
 }
 
@@ -161,7 +160,7 @@ pub async fn http_get_text_or_404(url: &str) -> Result<Option<String>, Error> {
         .method(Method::GET)
         .uri(url)
         .header("Accept", "text/html, application/vnd.pypi.simple.v1+html")
-        .body(empty())
+        .body(Body::empty())
         .map_err(|e| Error::NetworkError(format!("build req {url}: {e}")))?;
 
     let mut response = Client::new()
@@ -177,12 +176,12 @@ pub async fn http_get_text_or_404(url: &str) -> Result<Option<String>, Error> {
         return Err(Error::NetworkError(format!("GET {url} -> HTTP {status}")));
     }
 
-    let mut buf = Vec::new();
-    response
+    let buf = response
         .body_mut()
-        .read_to_end(&mut buf)
+        .bytes_contents()
         .await
-        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?;
+        .map_err(|e| Error::NetworkError(format!("read {url}: {e}")))?
+        .to_vec();
     let text = String::from_utf8(buf)
         .map_err(|e| Error::NetworkError(format!("decode {url} as utf-8: {e}")))?;
     Ok(Some(text))

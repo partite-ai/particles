@@ -9,7 +9,8 @@ import (
 	"strings"
 	"time"
 
-	httptypes "github.com/partite-ai/wacogo/wasi/http/types"
+	"github.com/partite-ai/watigo/wasi"
+	httptypes "github.com/partite-ai/watigo/wasi/bindings/wasi/http/types"
 
 	"github.com/partite-ai/particles/credentials"
 )
@@ -18,8 +19,7 @@ import (
 // when a particle attempts an outbound request to a host not in
 // its manifest's `capabilities.http.allowedHosts`.
 //
-// It also carries a wasi:http/types ErrorCode (via the wrapped
-// *CodedError, see codedDenialError) so the wasi:http impl
+// It also carries a wasi:http/types ErrorCode (via codedDenialError) so the wasi:http impl
 // surfaces a specific error to the guest —
 // `destination-ip-prohibited` — instead of the generic
 // `internal-error` mapping.
@@ -102,7 +102,7 @@ func (p *HTTPPolicy) CheckRedirect(req *http.Request, via []*http.Request) error
 }
 
 // httpPolicy is the per-particle wasi.HTTPDoer. It directly
-// implements wacogo's `Do(*http.Request) (*http.Response, error)`
+// implements watigo's `Do(*http.Request) (*http.Response, error)`
 // interface and does two jobs in order:
 //
 //  1. Host allow-list check — drop the request with
@@ -129,7 +129,7 @@ func (p *HTTPPolicy) CheckRedirect(req *http.Request, via []*http.Request) error
 // re-wraps it into the same codedDenialError as a first-hop block.
 type httpPolicy struct {
 	*HTTPPolicy
-	inner httptypes.HTTPDoer
+	inner wasi.HTTPDoer
 
 	store               credentials.Store
 	declaredCredentials []string
@@ -181,7 +181,7 @@ const tokenSkew = 30 * time.Second
 //     of expired bearer tokens before substitution.
 func newHTTPPolicy(
 	descriptor *HTTPPolicy,
-	inner httptypes.HTTPDoer,
+	inner wasi.HTTPDoer,
 	store credentials.Store,
 	declaredCredentials []string,
 	credentialHosts map[string][]string,
@@ -217,14 +217,7 @@ func newHTTPPolicy(
 // blocks — the wasi:http layer reads the coded form, Go-side
 // helpers like [IsHostNotAllowed] read the wrapped sentinel.
 func denyError(host string) error {
-	hae := &HostNotAllowedError{Host: host}
-	return &codedDenialError{
-		HostNotAllowed: hae,
-		coded: &httptypes.CodedError{
-			Code: httptypes.ErrorCodeDestinationIPProhibited{},
-			Msg:  hae.Error(),
-		},
-	}
+	return &codedDenialError{HostNotAllowed: &HostNotAllowedError{Host: host}}
 }
 
 // Do implements wasi/http/types.HTTPDoer.
@@ -250,22 +243,22 @@ func (p *httpPolicy) Do(req *http.Request) (*http.Response, error) {
 	return resp, err
 }
 
-// codedDenialError pairs a *CodedError (so wasi:http surfaces the
-// right WIT error code to JS) with a *HostNotAllowedError (so
+// codedDenialError pairs the error code destination-ip-prohibited
+// (so wasi:http surfaces the right WIT error code to JS) with a *HostNotAllowedError (so
 // IsHostNotAllowed and other Go-side helpers can recognize the
 // denial when the error makes it back through the tool path).
 type codedDenialError struct {
 	HostNotAllowed *HostNotAllowedError
-	coded          *httptypes.CodedError
 }
 
-func (e *codedDenialError) Error() string { return e.coded.Error() }
+func (e *codedDenialError) Error() string { return e.HostNotAllowed.Error() }
 
-// Unwrap exposes both the *CodedError (so wasi:http picks up the
-// ErrorCode) and the *HostNotAllowedError (so errors.As on
-// *HostNotAllowedError keeps working).
+// Unwrap exposes both the error code (so wasi:http, which looks for an
+// httptypes.ErrorCode in the chain, reports destination-ip-prohibited)
+// and the *HostNotAllowedError (so errors.As on *HostNotAllowedError
+// keeps working).
 func (e *codedDenialError) Unwrap() []error {
-	return []error{e.coded, e.HostNotAllowed}
+	return []error{httptypes.ErrorCodeDestinationIPProhibited{}, e.HostNotAllowed}
 }
 
 // -----------------------------------------------------------------------------

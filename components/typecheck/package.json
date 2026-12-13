@@ -3,14 +3,8 @@
   "version": "0.1.0",
   "private": true,
   "type": "module",
-  "description": "QuickJS-hosted TypeScript compiler — TS source for the wasm-rquickjs wrapper.",
-  "scripts": {
-    "typecheck": "tsc --noEmit"
-  },
+  "description": "Type declarations particle serves its TypeScript check (tsc.wasm, built from TypeScript's source by the Makefile).",
   "dependencies": {
-    "typescript": "^5.6.0"
-  },
-  "devDependencies": {
     "@types/node": "^25.9.1"
   }
 }

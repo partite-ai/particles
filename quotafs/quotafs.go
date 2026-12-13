@@ -38,7 +38,7 @@ import (
 	"os"
 	"sync"
 
-	"github.com/partite-ai/wacogo/wasi/filesystem/preopens"
+	"github.com/partite-ai/watigo/wasi"
 )
 
 // ErrQuotaExceeded is returned by a write/grow/create op that would
@@ -47,7 +47,7 @@ var ErrQuotaExceeded = errors.New("quotafs: quota exceeded")
 
 // FS is a byte-capped view over an inner writable fs.FS. Construct it
 // with [New]; pass it anywhere an fs.FS is accepted (e.g. a
-// preopens.PreopenEntry.FS). Reads pass straight through; size-growing
+// wasi.PreopenEntry.FS). Reads pass straight through; size-growing
 // operations are metered and may fail with [ErrQuotaExceeded].
 type FS struct {
 	inner fs.FS
@@ -173,7 +173,7 @@ func (f *quotaFile) Stat() (fs.FileInfo, error) { return f.inner.Stat() }
 func (f *quotaFile) Read(p []byte) (int, error) { return f.inner.Read(p) }
 func (f *quotaFile) Close() error               { return f.inner.Close() }
 
-// Unwrap exposes the inner file so wacogo's as[T] resolves the
+// Unwrap exposes the inner file so watigo's wasi.As[T] resolves the
 // capabilities this wrapper does NOT meter (ReaderAt, Seeker, Syncer)
 // against it directly; the metered ops (Write, WriteAt, Truncate) are
 // implemented here and so take precedence over the unwrap.
@@ -227,7 +227,7 @@ func (f *quotaFile) Write(p []byte) (int, error) {
 }
 
 func (f *quotaFile) Truncate(size int64) error {
-	t, ok := f.inner.(preopens.Truncater)
+	t, ok := f.inner.(wasi.Truncater)
 	if !ok {
 		return fs.ErrInvalid
 	}
@@ -269,7 +269,7 @@ func (d *quotaDir) Close() error               { return d.inner.Close() }
 func (d *quotaDir) Unwrap() fs.File { return d.inner }
 
 func (d *quotaDir) OpenAt(name string, flag int, perm fs.FileMode) (fs.File, error) {
-	oa, ok := d.inner.(preopens.OpenAter)
+	oa, ok := d.inner.(wasi.OpenAter)
 	if !ok {
 		return nil, fs.ErrInvalid
 	}
@@ -277,7 +277,7 @@ func (d *quotaDir) OpenAt(name string, flag int, perm fs.FileMode) (fs.File, err
 	// the amount to credit back after a successful open.
 	var truncFreed int64
 	if flag&os.O_TRUNC != 0 {
-		if sa, ok := d.inner.(preopens.StatAter); ok {
+		if sa, ok := d.inner.(wasi.StatAter); ok {
 			if info, err := sa.StatAt(name); err == nil && info.Mode().IsRegular() {
 				truncFreed = info.Size()
 			}
@@ -292,12 +292,12 @@ func (d *quotaDir) OpenAt(name string, flag int, perm fs.FileMode) (fs.File, err
 }
 
 func (d *quotaDir) UnlinkAt(name string) error {
-	u, ok := d.inner.(preopens.UnlinkAter)
+	u, ok := d.inner.(wasi.UnlinkAter)
 	if !ok {
 		return fs.ErrInvalid
 	}
 	var freed int64
-	if sa, ok := d.inner.(preopens.StatAter); ok {
+	if sa, ok := d.inner.(wasi.StatAter); ok {
 		if info, err := sa.StatAt(name); err == nil && info.Mode().IsRegular() {
 			freed = info.Size()
 		}
@@ -311,16 +311,16 @@ func (d *quotaDir) UnlinkAt(name string) error {
 
 // Compile-time guarantees that the metered wrappers satisfy fs.File,
 // expose the inner via Unwrap, and directly implement the metered
-// capabilities (so as[T] finds them before unwrapping).
+// capabilities (so wasi.As[T] finds them before unwrapping).
 var (
-	_ fs.FS                       = (*FS)(nil)
-	_ fs.File                     = (*quotaDir)(nil)
-	_ fs.File                     = (*quotaFile)(nil)
-	_ preopens.Unwrapper[fs.File] = (*quotaDir)(nil)
-	_ preopens.Unwrapper[fs.File] = (*quotaFile)(nil)
-	_ preopens.OpenAter           = (*quotaDir)(nil)
-	_ preopens.UnlinkAter         = (*quotaDir)(nil)
-	_ io.WriterAt                 = (*quotaFile)(nil)
-	_ io.Writer                   = (*quotaFile)(nil)
-	_ preopens.Truncater          = (*quotaFile)(nil)
+	_ fs.FS                         = (*FS)(nil)
+	_ fs.File                       = (*quotaDir)(nil)
+	_ fs.File                       = (*quotaFile)(nil)
+	_ interface{ Unwrap() fs.File } = (*quotaDir)(nil)
+	_ interface{ Unwrap() fs.File } = (*quotaFile)(nil)
+	_ wasi.OpenAter                 = (*quotaDir)(nil)
+	_ wasi.UnlinkAter               = (*quotaDir)(nil)
+	_ io.WriterAt                   = (*quotaFile)(nil)
+	_ io.Writer                     = (*quotaFile)(nil)
+	_ wasi.Truncater                = (*quotaFile)(nil)
 )

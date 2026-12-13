@@ -1,10 +1,9 @@
 // zipdir: walk a directory and write a zip containing it.
 //
-// Used to produce runtime/embed/python3.14-stdlib.zip from the
-// CPython 3.14 install tree. The zip is later go:embed'd into the
-// Go runtime and mounted as a wasi preopen so the Python runtime
-// component sees the stdlib at instantiate-time without needing a
-// host filesystem dependency.
+// Used to produce a Python runtime build's stdlib.zip from the
+// CPython install tree. The runtime mounts the zip as a wasi preopen
+// so the Python runtime sees the stdlib without needing a host
+// filesystem dependency.
 //
 // Usage:
 //

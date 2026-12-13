@@ -305,10 +305,31 @@ func TestParseManifest_Runtime(t *testing.T) {
 		}
 	})
 
+	t.Run("python pinned to a version", func(t *testing.T) {
+		m, err := ParseManifest(strings.NewReader(base + `,"runtime":"python/3.14"}`))
+		if err != nil {
+			t.Fatalf("ParseManifest: %v", err)
+		}
+		if got := m.ResolvedRuntime(); got != RuntimePython {
+			t.Errorf("ResolvedRuntime() = %q, want %q", got, RuntimePython)
+		}
+		if got := m.ResolvedRuntimeSpec().Version(); got != "3.14" {
+			t.Errorf("version = %q, want 3.14", got)
+		}
+	})
+
 	t.Run("unknown rejected", func(t *testing.T) {
 		_, err := ParseManifest(strings.NewReader(base + `,"runtime":"ruby"}`))
 		if err == nil || !strings.Contains(err.Error(), "unknown runtime") {
 			t.Errorf("err = %v, want unknown-runtime", err)
+		}
+	})
+
+	t.Run("bad version rejected", func(t *testing.T) {
+		for _, rt := range []string{"python/latest", "wasm/1"} {
+			if _, err := ParseManifest(strings.NewReader(base + `,"runtime":"` + rt + `"}`)); err == nil {
+				t.Errorf("runtime %q accepted", rt)
+			}
 		}
 	})
 }
