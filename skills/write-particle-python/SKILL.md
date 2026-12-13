@@ -1,6 +1,6 @@
 ---
 name: write-particle-python
-description: Use when the user asks you to create, edit, or extend a Particle in Python. Triggers include "write a particle", "create a particle in Python", "Particlefile.py", "make a Python particle for the <X> API". For TypeScript/JavaScript particles, use `write-particle-typescript` instead.
+description: Use when the user asks you to create, edit, or extend a Particle in Python, which means they ask for Python by name or the particle is a Particlefile.py. Triggers include "create a particle in Python", "Particlefile.py", "make a Python particle for the <X> API". When the user asks for a particle without naming a language, use `write-particle-typescript` instead, since TypeScript is the default.
 ---
 
 # Write a Python particle
@@ -367,8 +367,19 @@ Declare in the PEP 723 block at the top of the file:
 
 Constraints:
 
-- **Pure-Python wheels only.** Anything that needs a C extension
-  (numpy, pydantic v1, lxml, ...) won't load.
+- **Pure-Python wheels work from PyPI.** A package with a C or Rust
+  extension works only if the particle wheels index
+  (https://partite-ai.github.io/particle-python-wheels/) has a
+  WebAssembly build of it: today cffi, cryptography, duckdb, numpy,
+  pandas, pydantic (through pydantic-core), PyYAML and regex. The
+  build picks those automatically; any other native package (lxml,
+  psycopg, ...) fails to resolve.
+- **Native extensions pin the Python version.** A particle that
+  pulls in one of those wheels is built for one CPython ABI, so
+  `particle build` records the runtime it used (`python/3.15`).
+  Pure-Python particles run on whatever Python the host has.
+  `particle build --runtime python/3.14` builds on (and pins) a
+  specific version.
 - Standard library is largely available — `json`, `re`, `hashlib`,
   `hmac`, `base64`, `secrets`, `datetime`, `urllib.parse`, `asyncio`,
   `email`, etc. all work.

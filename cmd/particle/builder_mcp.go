@@ -123,7 +123,7 @@ func runBuilderMCP(cmd *cobra.Command, dbPath string) error {
 		Description: builderMCPSkillPromptDescription,
 		Arguments: []*mcp.PromptArgument{{
 			Name:        "language",
-			Description: "Source language: \"typescript\" or \"python\".",
+			Description: "Source language: \"typescript\" (the default) or \"python\" (only when the user asks for Python).",
 			Required:    true,
 		}},
 	}, handleBuilderMCPSkillPrompt)
@@ -153,6 +153,8 @@ reach what they declare.
 Before writing a Particlefile, load the authoring guide:
   • Preferred: ask the user to invoke the ` + "`" + builderMCPSkillPromptName + "`" + ` prompt.
   • Fallback: call the ` + "`" + builderMCPSkillToolName + "`" + ` tool with a language.
+Write TypeScript unless the user asks for Python or the particle is already a
+Particlefile.py.
 Use ` + "`" + builderMCPExampleToolName + "`" + ` to fetch a working reference Particlefile by name.
 
 Input — exactly one of:
@@ -833,7 +835,8 @@ func mcpToolError(msg string) *mcp.CallToolResult {
 
 const builderMCPSkillToolDescription = `Return the particle-authoring guide for the chosen language as a single markdown document.
 
-Args: ` + "`language`" + ` — "typescript" or "python".
+Args: ` + "`language`" + ` — "typescript" or "python". Use "typescript" unless the
+user asks for Python or the particle is already a Particlefile.py.
 
 Call this once at the start of a session, before writing a Particlefile, so
 you have the file layout, default-export shape, runtime API surface,
@@ -848,13 +851,13 @@ const builderMCPSkillInputSchema = `{
     "language": {
       "type": "string",
       "enum": ["typescript", "python"],
-      "description": "Source language for the particle."
+      "description": "Source language for the particle: typescript unless the user asks for Python or the particle is a Particlefile.py."
     }
   },
   "required": ["language"]
 }`
 
-const builderMCPSkillPromptDescription = `Load the particle-authoring guide as a session-bootstrap user message. Pick this at the start of a session in which you intend to write a particle, then choose the source language.`
+const builderMCPSkillPromptDescription = `Load the particle-authoring guide as a session-bootstrap user message. Pick this at the start of a session in which you intend to write a particle, then choose the source language: TypeScript, unless the user asks for Python.`
 
 type builderMCPSkillArgs struct {
 	Language string `json:"language"`
