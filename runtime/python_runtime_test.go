@@ -516,3 +516,75 @@ func newTestRuntimeCoreIn(t *testing.T, runtimesDir string) *runtime.Runtime {
 	}
 	return rt
 }
+
+// TestPythonRuntime_CtypesStructArgs calls C functions through ctypes with
+// struct arguments, which libffi copies for the call: small ones on the
+// stack, large ones (here 100 KB, far past what the stack should hold) on
+// the heap, both as fixed arguments and as variadic ones. wasm32 passes a
+// struct by pointer, so strlen and %s see the copy's first bytes.
+func TestPythonRuntime_CtypesStructArgs(t *testing.T) {
+	source := `
+import ctypes
+from particle.manifest import Particle, Tool
+
+libc = ctypes.CDLL(None)
+
+def struct(n):
+    class S(ctypes.Structure):
+        _fields_ = [("s", ctypes.c_char * n)]
+    return S
+
+def _call(args):
+    out = {}
+    for n in (16, 100000):
+        S = struct(n)
+        strlen = ctypes.CFUNCTYPE(ctypes.c_size_t, S)(ctypes.cast(libc.strlen, ctypes.c_void_p).value)
+        v = S()
+        v.s = b"hello"
+        out["strlen_%d" % n] = strlen(v)
+        buf = ctypes.create_string_buffer(64)
+        snprintf = libc.snprintf
+        snprintf.restype = ctypes.c_int
+        snprintf.argtypes = [ctypes.c_char_p, ctypes.c_size_t, ctypes.c_char_p]
+        snprintf(buf, 64, b"%s %d", v, ctypes.c_int(n))
+        out["snprintf_%d" % n] = buf.value.decode()
+    return out
+
+particle = Particle(
+    name="py-ctypes",
+    description="calls C through ctypes",
+    version="0.1.0",
+    tools={"call": Tool(description="ctypes calls", input_schema={"type": "object"}, handler=_call)},
+)
+`
+	src := fstest.MapFS{"Particlefile.py": &fstest.MapFile{Data: []byte(source)}}
+	res, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t), Source: src, NoTypeCheck: true})
+	if err != nil {
+		t.Fatalf("build.Build: %v", err)
+	}
+	ctx := context.Background()
+	rt := newTestRuntimeCoreIn(t, t.TempDir())
+	defer rt.Close()
+	p, err := rt.NewParticle(ctx, res.Particle, credmem.New().Scoped("test"), kvmem.New().Scoped("test"), nil)
+	if err != nil {
+		t.Fatalf("NewParticle: %v", err)
+	}
+	defer p.Close(ctx)
+	got, err := p.CallTool(ctx, "call", []byte(`{}`))
+	if err != nil {
+		t.Fatalf("CallTool: %v", err)
+	}
+	var out map[string]any
+	if err := json.Unmarshal(got, &out); err != nil {
+		t.Fatalf("result %s: %v", got, err)
+	}
+	want := map[string]any{
+		"strlen_16": 5.0, "snprintf_16": "hello 16",
+		"strlen_100000": 5.0, "snprintf_100000": "hello 100000",
+	}
+	for k, w := range want {
+		if out[k] != w {
+			t.Errorf("%s = %v, want %v (all: %s)", k, out[k], w, got)
+		}
+	}
+}

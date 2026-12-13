@@ -195,94 +195,58 @@ static ffi_slot scalar(const ffi_type *t, const void *p) {
   return v;
 }
 
-/* A copy of a struct argument, since the callee may change it. */
-#define COPY(t, p) memcpy(alloca((t)->size), (p), (t)->size)
+/* Scratch memory for one call: struct arguments' copies (the callee may
+ * change them), a return buffer, and the variadic argument area, all of
+ * which must last until the call returns. It's one block, sized before it's
+ * filled: on the stack when small, from the heap otherwise, since struct
+ * sizes are the caller's and the stack is small (wasm has no guard page
+ * below it, so overrunning it would overwrite memory rather than trap). */
+#define SCRATCH_ON_STACK 4096
+#define SCRATCH_ALIGN 16
 
-void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
-  uint32_t code = signature(cif);
-  if (code == 0 || !ffi_dispatch_supported(code)) {
-    /* ffi_prep_cif refuses these; a caller that skipped it (a cffi wheel
-     * with its own libffi, through __wasi_libffi_call) lands here, before
-     * anything is written to args, which holds only supported calls. */
-    fputs("libffi: ffi_call: unsupported function signature\n", stderr);
-    abort();
-  }
-  ffi_slot args[FFI_DISPATCH_MAX_ARGS];
-  unsigned n = 0;
-  ffi_type *r = unbox(cif->rtype);
+struct scratch {
+  char *base;
+  size_t off;
+};
 
-  if (returns_by_pointer(r)) {
-    if (rvalue == NULL)
-      rvalue = alloca(r->size);
-    args[n++].i32 = (int32_t)(uintptr_t)rvalue;
-  }
+static void *take(struct scratch *s, size_t size) {
+  void *p = s->base + s->off;
+  s->off += ALIGN_UP(size, SCRATCH_ALIGN);
+  return p;
+}
 
-  for (unsigned i = 0; i < nfixed(cif); i++) {
+static void *copy(struct scratch *s, const ffi_type *t, const void *src) {
+  return memcpy(take(s, t->size), src, t->size);
+}
+
+/* The variadic argument area's size, laid out as clang's va_arg reads it. */
+static size_t varargs_size(const ffi_cif *cif) {
+  size_t size = 0;
+  for (unsigned i = cif->nfixedargs; i < cif->nargs; i++) {
     ffi_type *t = unbox(cif->arg_types[i]);
-    switch (t->type) {
-    case FFI_TYPE_VOID:
-      break;
-    case FFI_TYPE_STRUCT:
-      args[n++].i32 = (int32_t)(uintptr_t)COPY(t, avalue[i]);
-      break;
-    case FFI_TYPE_LONGDOUBLE:
-      memcpy(&args[n++].i64, (const char *)avalue[i], 8);
-      memcpy(&args[n++].i64, (const char *)avalue[i] + 8, 8);
-      break;
-    default:
-      args[n++] = scalar(t, avalue[i]);
-    }
+    if (t->type == FFI_TYPE_VOID)
+      continue;
+    size_t sz = t->type == FFI_TYPE_STRUCT ? sizeof(void *) : t->size;
+    size_t al = t->type == FFI_TYPE_STRUCT ? sizeof(void *) : t->alignment;
+    size = ALIGN_UP(size, al < 4 ? 4 : al) + ALIGN_UP(sz, 4);
   }
+  return size;
+}
 
-  if (cif->flags & VARARGS_FLAG) {
-    /* Lay the variadic arguments out as clang's va_arg reads them. */
-    size_t size = 0;
-    for (unsigned i = cif->nfixedargs; i < cif->nargs; i++) {
-      ffi_type *t = unbox(cif->arg_types[i]);
-      if (t->type == FFI_TYPE_VOID)
-        continue;
-      size_t sz = t->type == FFI_TYPE_STRUCT ? sizeof(void *) : t->size;
-      size_t al = t->type == FFI_TYPE_STRUCT ? sizeof(void *) : t->alignment;
-      size = ALIGN_UP(size, al < 4 ? 4 : al) + ALIGN_UP(sz, 4);
-    }
-    char *buf = alloca(size + 16);
-    buf = (char *)ALIGN_UP((uintptr_t)buf, 16);
-    size_t off = 0;
-    for (unsigned i = cif->nfixedargs; i < cif->nargs; i++) {
-      ffi_type *t = unbox(cif->arg_types[i]);
-      if (t->type == FFI_TYPE_VOID)
-        continue;
-      if (t->type == FFI_TYPE_STRUCT) {
-        void *copy = COPY(t, avalue[i]);
-        off = ALIGN_UP(off, 4);
-        memcpy(buf + off, &copy, sizeof copy);
-        off += 4;
-        continue;
-      }
-      size_t al = t->alignment < 4 ? 4 : t->alignment;
-      off = ALIGN_UP(off, al);
-      switch (t->type) {
-      case FFI_TYPE_UINT8: case FFI_TYPE_SINT8:
-      case FFI_TYPE_UINT16: case FFI_TYPE_SINT16: {
-        /* Promoted to int, as C passes them. */
-        int32_t v = scalar(t, avalue[i]).i32;
-        memcpy(buf + off, &v, 4);
-        break;
-      }
-      default:
-        memcpy(buf + off, avalue[i], t->size);
-      }
-      off += ALIGN_UP(t->size, 4);
-    }
-    args[n++].i32 = (int32_t)(uintptr_t)buf;
+/* The scratch memory a call needs, rounded as take rounds. */
+static size_t scratch_size(const ffi_cif *cif, const ffi_type *r, int need_rvalue) {
+  size_t size = need_rvalue ? ALIGN_UP(r->size, SCRATCH_ALIGN) : 0;
+  for (unsigned i = 0; i < cif->nargs; i++) {
+    ffi_type *t = unbox(cif->arg_types[i]);
+    if (t->type == FFI_TYPE_STRUCT)
+      size += ALIGN_UP(t->size, SCRATCH_ALIGN);
   }
+  if (cif->flags & VARARGS_FLAG)
+    size += ALIGN_UP(varargs_size(cif), SCRATCH_ALIGN);
+  return size;
+}
 
-  ffi_slot ret;
-  if (!ffi_dispatch_call(code, fn, args, &ret)) {
-    fputs("libffi: ffi_call: unsupported function signature\n", stderr);
-    abort();
-  }
-
+static void write_result(ffi_cif *cif, ffi_type *r, void *rvalue, ffi_slot ret) {
   if (returns_by_pointer(r) || r->type == FFI_TYPE_VOID || rvalue == NULL)
     return;
   if (cif->rtype->type == FFI_TYPE_STRUCT) {
@@ -306,6 +270,101 @@ void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
     break;
   case FFI_TYPE_FLOAT:  memcpy(rvalue, &ret.f32, 4); break;
   case FFI_TYPE_DOUBLE: memcpy(rvalue, &ret.f64, 8); break;
+  }
+}
+
+void ffi_call(ffi_cif *cif, void (*fn)(void), void *rvalue, void **avalue) {
+  uint32_t code = signature(cif);
+  if (code == 0 || !ffi_dispatch_supported(code)) {
+    /* ffi_prep_cif refuses these; a caller that skipped it (a cffi wheel
+     * with its own libffi, through __wasi_libffi_call) lands here, before
+     * anything is written to args, which holds only supported calls. */
+    fputs("libffi: ffi_call: unsupported function signature\n", stderr);
+    abort();
+  }
+  ffi_slot args[FFI_DISPATCH_MAX_ARGS];
+  unsigned n = 0;
+  ffi_type *r = unbox(cif->rtype);
+  int need_rvalue = returns_by_pointer(r) && rvalue == NULL;
+
+  /* One block for the whole call: alloca is only ever called here, once. */
+  size_t need = scratch_size(cif, r, need_rvalue);
+  int on_heap = need > SCRATCH_ON_STACK;
+  struct scratch s = {0};
+  if (on_heap) {
+    if ((s.base = aligned_alloc(SCRATCH_ALIGN, ALIGN_UP(need, SCRATCH_ALIGN))) == NULL) {
+      fputs("libffi: ffi_call: out of memory for arguments\n", stderr);
+      abort();
+    }
+  } else {
+    s.base = (char *)ALIGN_UP((uintptr_t)alloca(need + SCRATCH_ALIGN), SCRATCH_ALIGN);
+  }
+
+  if (returns_by_pointer(r)) {
+    if (need_rvalue)
+      rvalue = take(&s, r->size);
+    args[n++].i32 = (int32_t)(uintptr_t)rvalue;
+  }
+
+  for (unsigned i = 0; i < nfixed(cif); i++) {
+    ffi_type *t = unbox(cif->arg_types[i]);
+    switch (t->type) {
+    case FFI_TYPE_VOID:
+      break;
+    case FFI_TYPE_STRUCT:
+      args[n++].i32 = (int32_t)(uintptr_t)copy(&s, t, avalue[i]);
+      break;
+    case FFI_TYPE_LONGDOUBLE:
+      memcpy(&args[n++].i64, (const char *)avalue[i], 8);
+      memcpy(&args[n++].i64, (const char *)avalue[i] + 8, 8);
+      break;
+    default:
+      args[n++] = scalar(t, avalue[i]);
+    }
+  }
+
+  if (cif->flags & VARARGS_FLAG) {
+    /* Lay the variadic arguments out as clang's va_arg reads them. */
+    char *buf = take(&s, varargs_size(cif));
+    size_t off = 0;
+    for (unsigned i = cif->nfixedargs; i < cif->nargs; i++) {
+      ffi_type *t = unbox(cif->arg_types[i]);
+      if (t->type == FFI_TYPE_VOID)
+        continue;
+      if (t->type == FFI_TYPE_STRUCT) {
+        void *c = copy(&s, t, avalue[i]);
+        off = ALIGN_UP(off, 4);
+        memcpy(buf + off, &c, sizeof c);
+        off += 4;
+        continue;
+      }
+      size_t al = t->alignment < 4 ? 4 : t->alignment;
+      off = ALIGN_UP(off, al);
+      switch (t->type) {
+      case FFI_TYPE_UINT8: case FFI_TYPE_SINT8:
+      case FFI_TYPE_UINT16: case FFI_TYPE_SINT16: {
+        /* Promoted to int, as C passes them. */
+        int32_t v = scalar(t, avalue[i]).i32;
+        memcpy(buf + off, &v, 4);
+        break;
+      }
+      default:
+        memcpy(buf + off, avalue[i], t->size);
+      }
+      off += ALIGN_UP(t->size, 4);
+    }
+    args[n++].i32 = (int32_t)(uintptr_t)buf;
+  }
+
+  ffi_slot ret;
+  int ok = ffi_dispatch_call(code, fn, args, &ret);
+  if (ok)
+    write_result(cif, r, rvalue, ret);
+  if (on_heap)
+    free(s.base);
+  if (!ok) {
+    fputs("libffi: ffi_call: unsupported function signature\n", stderr);
+    abort();
   }
 }
 
