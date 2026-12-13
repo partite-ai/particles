@@ -41,6 +41,8 @@ github.com/partite-ai/watigo v0.0.0-20261211234954-5a73ec86d18a h1:7vZ2zD5px7Yct
 github.com/partite-ai/watigo v0.0.0-20261211234954-5a73ec86d18a/go.mod h1:YVgxtU1UZhF+y+m4S3h8RaE3+6D/VHb/bJRF+vMHMIQ=
 github.com/partite-ai/watigo v0.0.0-20261212233647-3e8defc393e1 h1:fHyQGNz3RO5zg6j1mCUaxeKqnWJlengNoQFKz9kZMDI=
 github.com/partite-ai/watigo v0.0.0-20261212233647-3e8defc393e1/go.mod h1:YVgxtU1UZhF+y+m4S3h8RaE3+6D/VHb/bJRF+vMHMIQ=
+github.com/partite-ai/watigo v0.0.0-20261213001109-571bd70e4fb7 h1:VBaxoF8CZ64x4kNhfQPZKZ9FOZUejMEitpWbsOKofvA=
+github.com/partite-ai/watigo v0.0.0-20261213001109-571bd70e4fb7/go.mod h1:YVgxtU1UZhF+y+m4S3h8RaE3+6D/VHb/bJRF+vMHMIQ=
 github.com/pmezard/go-difflib v1.0.0 h1:4DBwDE0NGyQoBHbLQYPwSUPoCMWR5BEzIk/f1lZbAQM=
 github.com/pmezard/go-difflib v1.0.0/go.mod h1:iKH77koFhYxTK1pcRnkKkqfTogsbg7gZNVY4sRDYZ/4=
 github.com/remyoudompheng/bigfft v0.0.0-20230129092748-24d4a6f8daec h1:W09IVJc94icq4NjY3clb7Lk8O1qJ8BdBEF8z0ibU0rE=
