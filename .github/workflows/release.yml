@@ -77,9 +77,11 @@ jobs:
             echo "==> building ${GOOS}/${GOARCH}"
             # -trimpath strips local filesystem paths; -s -w drops
             # the symbol & DWARF tables (smaller binary, no debug
-            # info — fine for a release artifact).
+            # info — fine for a release artifact). -X sets what
+            # `particle --version` prints, which the Homebrew
+            # formula's test checks.
             CGO_ENABLED=0 GOOS="$GOOS" GOARCH="$GOARCH" \
-              go build -trimpath -ldflags "-s -w" \
+              go build -trimpath -ldflags "-s -w -X main.version=${VERSION}" \
               -o "$STAGE/$BIN" ./cmd/particle
             cp README.md "$STAGE/"
             cp LICENSE  "$STAGE/" 2>/dev/null || true

@@ -50,6 +50,10 @@ const (
 	keyringName    = "credentials-key"
 )
 
+// version is the release tag (v1.2.3), set by the release build with
+// -ldflags "-X main.version=v1.2.3". `particle --version` prints it.
+var version = "dev"
+
 func main() {
 	// Catch SIGINT / SIGTERM and cancel the root context so
 	// long-running operations (HTTP fetches, wasm runs, DB
@@ -86,6 +90,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 	root := &cobra.Command{
 		Use:           "particle",
 		Short:         "Build and run particles",
+		Version:       version,
 		SilenceUsage:  true, // we already print usage ourselves where it helps
 		SilenceErrors: false,
 	}

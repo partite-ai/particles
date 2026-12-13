@@ -1,0 +1,80 @@
+# Homebrew: when a release is published, writes Formula/particle.rb in
+# partite-ai/homebrew-tap, pointing at that release's macOS and Linux
+# archives and pinned by its SHA256SUMS. Users then install with
+#   brew install partite-ai/tap/particle
+#
+# Prereleases (v1.2.3-rc.1) don't update the formula. To write it for
+# a release by hand, e.g. after a failed run, run this workflow
+# (Actions → Homebrew → Run workflow) with the release's tag.
+#
+# It pushes to the tap with a token from the partite-ai Homebrew
+# GitHub App, scoped to homebrew-tap: the app's client ID is the
+# HOMEBREW_APP_CLIENT_ID variable and its private key the
+# HOMEBREW_APP_PRIVATE_KEY secret, in this repo's `release`
+# environment.
+#
+# Pinning + upgrade procedure: see test.yml header.
+name: Homebrew
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Published release tag (e.g. v1.2.3)'
+        required: true
+        type: string
+
+permissions: {}
+
+jobs:
+  formula:
+    if: github.event_name == 'workflow_dispatch' || !github.event.release.prerelease
+    runs-on: ubuntu-24.04
+    environment: release
+    permissions:
+      # Reads this repo's release assets; the tap push uses the app token.
+      contents: read
+    steps:
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # actions/checkout@v6.0.2
+        with:
+          persist-credentials: false
+
+      - name: Get a homebrew-tap token
+        id: tap-token
+        uses: actions/create-github-app-token@f418cff399f7aef4c2f0ad47e25ca7a6abbdd6fc # actions/create-github-app-token@v3.4.0
+        with:
+          client-id: ${{ vars.HOMEBREW_APP_CLIENT_ID }}
+          private-key: ${{ secrets.HOMEBREW_APP_PRIVATE_KEY }}
+          owner: partite-ai
+          repositories: homebrew-tap
+          permission-contents: write
+
+      - name: Checkout homebrew-tap
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd # actions/checkout@v6.0.2
+        with:
+          repository: partite-ai/homebrew-tap
+          token: ${{ steps.tap-token.outputs.token }}
+          path: homebrew-tap
+
+      - name: Write and push the formula
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: ${{ github.event.release.tag_name || inputs.tag }}
+        run: |
+          set -euo pipefail
+          gh release download "$TAG" --pattern SHA256SUMS --dir release
+          python3 .github/scripts/homebrew-formula.py "$TAG" release/SHA256SUMS homebrew-tap/Formula/particle.rb
+          cd homebrew-tap
+          git add Formula/particle.rb
+          if git diff --cached --quiet; then
+            echo "Formula/particle.rb is already at $TAG"
+            exit 0
+          fi
+          git config user.name 'github-actions[bot]'
+          git config user.email '41898282+github-actions[bot]@users.noreply.github.com'
+          git commit -m "particle $TAG"
+          git push
