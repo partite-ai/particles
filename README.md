@@ -67,6 +67,16 @@ export default {
 
 The richer `examples/github` particle adds OAuth 2 as an alternate auth method for the same `github` credential, a few more tools, and a `ping` health check.
 
+## Install
+
+On macOS or Linux, with [Homebrew](https://brew.sh):
+
+```sh
+brew install partite-ai/tap/particle
+```
+
+Or download an archive for your platform from the [releases page](https://github.com/partite-ai/particles/releases) (Windows included) and check it against the release's `SHA256SUMS`.
+
 ## Quick start
 
 ```sh
