@@ -1,8 +1,8 @@
 {
   "name": "@partite-ai/particle-oauth",
-  "version": "1.2.0",
+  "version": "1.2.1",
   "description": "TypeScript types for `@partite-ai/particle-oauth` — OAuth-specific operations (refresh) for Particle particles.",
-  "license": "MIT",
+  "license": "Apache-2.0",
   "homepage": "https://github.com/partite-ai/particles",
   "repository": {
     "type": "git",
