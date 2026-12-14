@@ -1,4 +1,4 @@
-# Publish-JS-types workflow: publishes the five @partite-ai/* type
+# Publish-JS-types workflow: publishes the six @partite-ai/* type
 # packages under js-types/ to the public npm registry. Manually
 # triggered (Actions → Publish JS Types → Run workflow); no inputs.
 #
@@ -19,7 +19,7 @@
 #   - GitHub repository: partite-ai/particles
 #   - Workflow filename: publish-js-types.yml
 #   - (Environment: leave empty — this workflow doesn't use one)
-# Each of the five packages needs that config added once, on its
+# Each of the six packages needs that config added once, on its
 # npm "Settings → Publishing access" page. Until it's set up,
 # `npm publish` for that package errors with a 401 about a missing
 # trusted publisher.
@@ -78,6 +78,7 @@ jobs:
             js-types/particle-kv
             js-types/particle-oauth
             js-types/particle-signing
+            js-types/particle-test
           )
           for pkg in "${PACKAGES[@]}"; do
             name=$(node -p "require('./$pkg/package.json').name")

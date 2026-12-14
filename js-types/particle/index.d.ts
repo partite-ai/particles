@@ -92,11 +92,6 @@ export interface Particle {
    * will report "not implemented" and exit 0.
    */
   ping?(): PingResult | Promise<PingResult>;
-
-  /**
-   * Optional inline test cases run by `particle test`.
-   */
-  tests?: TestCase[];
 }
 
 // -----------------------------------------------------------------------------
@@ -165,26 +160,6 @@ export interface PingResult {
   status: "ok" | "degraded" | "unhealthy";
   message?: string;
   details?: string;
-}
-
-// -----------------------------------------------------------------------------
-// Tests
-// -----------------------------------------------------------------------------
-
-export interface TestCase {
-  /** Test name shown in `particle test` output. */
-  name: string;
-  /** Tool to invoke. Must match a key in `tools`. */
-  tool: string;
-  /** Arguments passed to the handler. Validated against the tool's `inputSchema`. */
-  args: unknown;
-  /** Expected handler return value. Compared deep-equal. */
-  expect?: unknown;
-  /** Or, expect the handler to error. */
-  expectError?: {
-    kind: "handler-error" | "invalid-arguments" | "capability-denied" | "not-found";
-    messageMatches?: string;
-  };
 }
 
 // -----------------------------------------------------------------------------

@@ -111,11 +111,93 @@ A typical MCP-client config (Claude Desktop, Cursor, etc.) wires the particle in
 }
 ```
 
+## Testing a particle
+
+`particle test` runs the test files next to a particle, `*.test.ts` or `*.test.py`:
+
+```ts
+// Particlefile.test.ts
+import { test, expect } from "@partite-ai/particle-test";
+
+test("skips stories already seen", async (t) => {
+  await t.kv.set("seen:101", "1");
+  t.http.on("hn.algolia.com", () => Response.json({ hits: [{ id: 101 }, { id: 102 }] }));
+
+  const out = await t.call("top_stories", { limit: 5 });
+
+  expect(out.ids).toEqual([102]);
+  expect(await t.kv.get("seen:102")).not.toBeNull();
+});
+
+test("falls back when Algolia is down", async (t) => {
+  t.http.on("hn.algolia.com", () => new Response("", { status: 502 }));
+  const out = await t.call("top_stories", { limit: 5 }); // the other API is live
+  expect(out.source).toBe("firebase");
+});
+```
+
+Or the same in Python:
+
+```python
+# Particlefile.test.py
+from particle_test import Response, test
+
+@test
+def skips_stories_already_seen(t):
+    t.kv.set("seen:101", "1")
+    t.http.on("hn.algolia.com", lambda req: Response.json({"hits": [{"id": 101}, {"id": 102}]}))
+
+    out = t.call("top_stories", {"limit": 5})
+
+    assert out["ids"] == [102]
+    assert t.kv.get("seen:102") is not None
+
+@test
+def falls_back_when_algolia_is_down(t):
+    t.http.on("hn.algolia.com", lambda req: Response(status=502))
+    out = t.call("top_stories", {"limit": 5})  # the other API is live
+    assert out["source"] == "firebase"
+```
+
+Each test gets a space of its own: a new particle instance, an empty KV store, no credentials and empty mounts. It sets up what it needs, then calls the particle's tools, which run in the real sandbox with the manifest's permissions. Nothing is registered and the state DB is never opened.
+
+Requests to hosts a test hasn't mocked go to the network, as they would in production; `t.http.block()` fails the test instead. Stored credentials are never used, so calls to an API that needs one have to be mocked. Tests can also set credentials (`t.credentials.set`), stop the particle's clock (`t.clock.set`), read and write mounts (`t.mounts`) and start a new instance (`t.restart`). The [TypeScript types](js-types/particle-test/index.d.ts) and the [Python module](internal/particletest/particle_test.py) document all of it.
+
+Tests in either language work for a particle in any language.
+
+### Using other test packages
+
+Test files can use packages of their own, which never become part of the particle: `npm:` imports (`import { expect } from "npm:chai@5"`) in TypeScript, and a `# /// script` block in Python. Assertion, property-testing and data libraries fit best. Vitest, Jest and Mocha don't work, as they need to run the tests themselves.
+
+In Python, `@test` is a thin layer over `particle()`, a context manager that gives you a particle in a new space. Use it to run a framework such as pytest from a test; `/source` is the particle's directory:
+
+```python
+# pytest.test.py
+# /// script
+# dependencies = ["pytest>=8"]
+# ///
+import pytest
+from particle_test import particle, test
+
+class Fixtures:
+    @pytest.fixture
+    def t(self):
+        with particle() as t:
+            yield t
+
+@test
+def run_pytest():
+    args = ["/source/tests", "--capture=sys", "-p", "no:logging", "-p", "no:cacheprovider"]
+    assert pytest.main(args, plugins=[Fixtures()]) == 0
+```
+
 ## Commands
 
 | Command | What it does |
 |---|---|
 | `particle build [--pack] [--runtime python/3.14]` | Build the particle in CWD. Default: register it. `--pack` writes a `<name>-<version>.particle` archive instead. Builds with the newest runtime of the particle's language available locally; `--runtime` picks one. |
+| `particle check [--runtime python/3.14]` | Run the same build as `particle build`, then stop: nothing is registered or written. Never prompts for permissions or credentials, so use it in CI and from agents. Exits non-zero if the particle doesn't build. |
+| `particle test [filter]` | Build the particle in CWD and run its test files (`*.test.ts`, `*.test.py`). See [Testing a particle](#testing-a-particle). |
 | `particle import <file-or-url>` | Read an archive produced by `--pack`, run it through the same setup flow, and register it. |
 | `particle list` / `ls` | List every registered particle and its configured auth method. |
 | `particle delete <name>[@version]` / `rm` | Remove a registered particle. Without `@version`: every version. |

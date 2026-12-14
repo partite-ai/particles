@@ -76,9 +76,26 @@ authentication method.`,
 }
 
 func runBuild(cmd *cobra.Command, pack bool, dbPath, component, runtimeSpec string, verbose bool, permMode importer.PermissionMode) error {
+	res, err := buildCWD(cmd, build.Options{Component: component, Runtime: runtimeSpec}, verbose)
+	if err != nil {
+		return err
+	}
+	if pack {
+		return runPack(cmd, res)
+	}
+	return runRegister(cmd, res, dbPath, permMode)
+}
+
+// buildCWD runs the build pipeline on the particle in the current
+// directory, reporting progress, warnings, and failure logs to
+// stderr. opts says what to build; buildCWD fills in where from and
+// how. It only produces the in-memory result: nothing is registered or
+// written next to the source, so `build`, `check` and `test` share it
+// and can't disagree about what builds.
+func buildCWD(cmd *cobra.Command, opts build.Options, verbose bool) (*build.Result, error) {
 	cwd, err := os.Getwd()
 	if err != nil {
-		return fmt.Errorf("getwd: %w", err)
+		return nil, fmt.Errorf("getwd: %w", err)
 	}
 
 	cacheDir, cacheErr := wasmCacheDir()
@@ -87,27 +104,20 @@ func runBuild(cmd *cobra.Command, pack bool, dbPath, component, runtimeSpec stri
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", cacheErr)
 	}
 
-	res, err := build.Build(cmd.Context(), build.Options{
-		Source:      os.DirFS(cwd),
-		Component:   component,
-		Runtime:     runtimeSpec,
-		Reporter:    newBuildReporter(cmd.ErrOrStderr(), verbose),
-		CacheDir:    cacheDir,
-		RuntimesDir: runtimesDir(),
-	})
+	opts.Source = os.DirFS(cwd)
+	opts.Reporter = newBuildReporter(cmd.ErrOrStderr(), verbose)
+	opts.CacheDir = cacheDir
+	opts.RuntimesDir = runtimesDir()
+	res, err := build.Build(cmd.Context(), opts)
 	if err != nil {
 		printLogs(cmd.ErrOrStderr(), errLogs(err))
-		return err
+		return nil, err
 	}
 
 	for _, w := range res.Warnings {
 		fmt.Fprintln(cmd.ErrOrStderr(), "warning:", w.Error())
 	}
-
-	if pack {
-		return runPack(cmd, res)
-	}
-	return runRegister(cmd, res, dbPath, permMode)
+	return res, nil
 }
 
 // runPack writes the particle FS as <name>-<version>.particle to CWD.

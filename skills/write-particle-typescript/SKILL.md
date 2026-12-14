@@ -357,17 +357,71 @@ The build does an import-scan and resolves them automatically — no
    `undefined` is fine (becomes `null`). Returning a class instance,
    `Date`, `BigInt`, or `Map` will fail to serialize.
 
-## 7. Workflow
+## 7. Testing
+
+Write tests in `Particlefile.test.ts` and run them with `particle test`.
+
+```ts
+// Particlefile.test.ts
+import { test, expect } from "@partite-ai/particle-test";
+
+test("skips stories already seen", async (t) => {
+  await t.kv.set("seen:101", "1");
+  t.http.on("hn.algolia.com", () => Response.json({ hits: [{ id: 101 }, { id: 102 }] }));
+
+  const out = await t.call("top_stories", { limit: 5 });
+
+  expect(out.ids).toEqual([102]);
+  expect(await t.kv.get("seen:102")).not.toBeNull();
+});
+
+test("falls back when Algolia is down", async (t) => {
+  t.http.on("hn.algolia.com", () => new Response("", { status: 502 }));
+  const out = await t.call("top_stories", { limit: 5 }); // the other API is live
+  expect(out.source).toBe("firebase");
+});
+```
+
+Every test starts with a new instance, an empty KV store, no credentials
+and empty mounts, and fills in what it needs:
+
+| | |
+|---|---|
+| `t.call(tool, args)` | Call a tool; rejects with a `ToolError` (`.kind`, `.message`) |
+| `t.ping()`, `t.restart()` | Call `ping`; start a new instance, keeping KV and mounts |
+| `t.kv.get / set / delete / list` | The particle's store |
+| `t.http.on(host, (req) => Response)` | Mock a host in `allowedHosts`; `Response.error()` is a network failure |
+| `t.http.block()` | Fail on requests that aren't mocked (by default they go to the network) |
+| `t.http.requests` | What the particle sent: `method`, `url`, `headers`, `body`, `live` |
+| `t.credentials.set(name, method, value)` | Configure a credential with a fake value, which mocks see |
+| `t.clock.set(time)`, `t.clock.advance(ms)` | Control the particle's clock |
+| `t.mounts.write / read / readBytes / list` | Files in a declared mount |
+| `t.mounts.omit(mount)` | Run without an optional mount, as if the user hadn't mapped it. Before the first call, or after `t.restart()` |
+
+`expect` has the usual matchers: `toBe`, `toEqual`, `toMatchObject`,
+`toContain`, `toHaveLength`, `toMatch`, `toThrow`, `toBeNull` and so on,
+with `.not`, and `.rejects` / `.resolves` for promises. Await every
+`t.call`: a particle runs one at a time. Stored credentials are never
+used, so mock any API that needs one. Test files can import npm packages
+the particle doesn't (`npm:chai@5`, `npm:fast-check@3`), but not test
+runners such as Vitest or Jest.
+
+## 8. Workflow
 
 After writing `Particlefile.ts`:
 
 ```sh
+particle check                          # build without registering; never prompts
+particle test                           # run *.test.ts (see Testing)
 particle build                          # type-check, bundle, introspect, register
 particle ping <name>                    # verify ping (if defined)
 particle run  <name>                    # list tools
 particle run  <name> <tool> --help      # show tool's flags
 particle run  <name> <tool> --foo=bar   # invoke it
 ```
+
+Use `particle check` while iterating: it runs the whole build and stops
+before registration, so it needs no permission approval or credentials.
 
 `particle build` walks the user through credential setup interactively
 the first time. If the build fails, the error names the phase
@@ -386,7 +440,7 @@ To expose the particle as a standalone executable (handy for Claude
 Code skills and shell use), `particle link <name> ./<name>` writes a
 launcher that forwards its args to `particle run <name>`.
 
-## 8. Worked example
+## 9. Worked example
 
 A minimal particle exposing a GitHub repo-lookup tool:
 
@@ -443,7 +497,7 @@ export default {
 };
 ```
 
-## 9. Quick reference
+## 10. Quick reference
 
 | Need | Import / call |
 |---|---|

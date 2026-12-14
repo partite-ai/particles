@@ -300,6 +300,11 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 		builtins[pb.stdlibMountPath()] = stdlibFS
 		builtins["runtime"] = bootstrapFS
 		wasiEnv = []string{"PYTHONHOME=/usr/local", "PYTHONNOUSERSITE=1"}
+		if cfg.stdout != nil {
+			// Python buffers print's output when it isn't a terminal's,
+			// and would hold it until the buffer filled.
+			wasiEnv = append(wasiEnv, "PYTHONUNBUFFERED=1")
+		}
 		reserved = []string{"/" + pb.stdlibMountPath(), "/runtime"}
 	}
 	builtinFS := newMountedFS(builtins)
@@ -372,8 +377,10 @@ func (r *Runtime) newParticleInternal(ctx context.Context, particleFS fs.FS, cre
 		Args:       []string{"particle-runtime"},
 		Env:        wasiEnv,
 		Preopens:   entries,
+		Stdout:     cfg.stdout,
 		Stderr:     stderr,
 		HTTPClient: httpClient,
+		Now:        cfg.clock,
 	}
 
 	// wasi:logging is a JS-runtime-only import: the QuickJS engine

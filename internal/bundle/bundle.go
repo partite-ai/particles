@@ -59,6 +59,11 @@ type Options struct {
 	// added. Each entry can be an exact specifier ("foo") or a `prefix:*`
 	// glob ("node:*").
 	Externals []string
+
+	// Alias maps an import specifier to the FS-relative path of the
+	// file it loads. It's consulted first, so it can bundle a module
+	// that would otherwise stay external.
+	Alias map[string]string
 }
 
 // Result is the bundle output. JS is always populated on success; Sourcemap
@@ -128,6 +133,7 @@ func Bundle(opts Options) (*Result, error) {
 		fsys:         opts.FS,
 		nodeModules:  path.Clean(nmPath),
 		externals:    opts.Externals,
+		alias:        opts.Alias,
 		pkgJsonCache: map[string]*packageJSON{},
 	}
 
@@ -208,6 +214,7 @@ type fsResolver struct {
 	fsys         fs.FS
 	nodeModules  string   // FS-relative path
 	externals    []string // exact or "prefix:*"
+	alias        map[string]string
 	pkgJsonCache map[string]*packageJSON
 }
 
@@ -231,6 +238,10 @@ func (r *fsResolver) plugin() api.Plugin {
 
 func (r *fsResolver) onResolve(args api.OnResolveArgs) (api.OnResolveResult, error) {
 	spec := args.Path
+
+	if target, ok := r.alias[spec]; ok {
+		return api.OnResolveResult{Path: target, Namespace: sourceNamespace}, nil
+	}
 
 	// Externals (caller-supplied + the always-on @partite-ai/particle-*).
 	if r.matchesExternal(spec) {

@@ -23,6 +23,11 @@ type particleConfig struct {
 
 	traceLevel  TraceLevel
 	traceWriter io.Writer
+
+	clock func() time.Time
+
+	// stdout receives the guest's standard output; nil discards it.
+	stdout io.Writer
 }
 
 // HTTPClientFactory builds the [HTTPDoer] the per-particle
@@ -90,6 +95,20 @@ func WithHTTPTrace(level TraceLevel, w io.Writer) ParticleOption {
 // supplied; pass an explicit no-op to silence a single particle.
 func WithLog(cb LogCallback) ParticleOption {
 	return func(c *particleConfig) { c.log = cb }
+}
+
+// WithStdout sets where the particle's standard output goes (JS's
+// console.log, Python's print). nil, the default, discards it. It is
+// written from another goroutine than the caller's.
+func WithStdout(w io.Writer) ParticleOption {
+	return func(c *particleConfig) { c.stdout = w }
+}
+
+// WithClock sets the wall clock the particle reads (JS's Date, Python's
+// time.time()). nil is the host's. Timers and timeouts don't follow it:
+// they run on the monotonic clock.
+func WithClock(now func() time.Time) ParticleOption {
+	return func(c *particleConfig) { c.clock = now }
 }
 
 // applyParticleOptions folds the variadic ParticleOption slice

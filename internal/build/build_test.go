@@ -367,3 +367,53 @@ func readFile(t *testing.T, fsys fs.FS, name string) []byte {
 	}
 	return data
 }
+
+// An apikey location missing the field its kind uses fails the
+// build. The WIT record leaves both fields optional, so without this
+// the mistake would surface only at credential setup.
+func TestBuild_RejectsIncompleteAPIKeyLocation(t *testing.T) {
+	cases := []struct {
+		location string
+		want     string // "" = builds
+	}{
+		{`{ kind: "header" }`, "name"},
+		{`{ kind: "query-param" }`, "name"},
+		{`{ kind: "auth-scheme" }`, "scheme"},
+		{`{ kind: "header", name: "X-API-Key" }`, ""},
+		{`{ kind: "auth-scheme", scheme: "Bearer" }`, ""},
+	}
+	for _, c := range cases {
+		t.Run(c.location, func(t *testing.T) {
+			src := fstest.MapFS{
+				"Particlefile.ts": &fstest.MapFile{Data: []byte(`export default {
+  name: "x", description: "x", version: "0.1.0",
+  capabilities: { http: { allowedHosts: ["example.com"] } },
+  credentials: { api: { hosts: ["example.com"], required: true, methods: {
+    key: { type: "apikey", description: "key", location: ` + c.location + ` },
+  } } },
+  tools: {},
+};`)},
+			}
+			_, err := build.Build(context.Background(), build.Options{CacheDir: testcache.Dir(t),
+				Source:      src,
+				NoTypeCheck: true,
+			})
+			if c.want == "" {
+				if err != nil {
+					t.Fatalf("unexpected error: %v", err)
+				}
+				return
+			}
+			if err == nil {
+				t.Fatal("expected validation error for incomplete location")
+			}
+			var be *build.Error
+			if !errors.As(err, &be) || be.Phase != build.PhaseManifestExtract {
+				t.Errorf("want a PhaseManifestExtract build error, got %v", err)
+			}
+			if !strings.Contains(err.Error(), "credentials.api.methods.key.location") || !strings.Contains(err.Error(), "`"+c.want+"`") {
+				t.Errorf("error should name the method and the missing field %q: %v", c.want, err)
+			}
+		})
+	}
+}

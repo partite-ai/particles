@@ -425,17 +425,102 @@ Constraints:
    `dict`, `list`, `str`, `int`, `float`, `bool`, `None`. A dataclass
    or `datetime` will fail to serialize — convert before returning.
 
-## 7. Workflow
+## 7. Testing
+
+Write tests in `Particlefile.test.py` and run them with `particle test`.
+
+```python
+# Particlefile.test.py
+from particle_test import Response, test
+
+@test
+def skips_stories_already_seen(t):
+    t.kv.set("seen:101", "1")
+    t.http.on("hn.algolia.com", lambda req: Response.json({"hits": [{"id": 101}, {"id": 102}]}))
+
+    out = t.call("top_stories", {"limit": 5})
+
+    assert out["ids"] == [102]
+    assert t.kv.get("seen:102") is not None
+
+@test
+def falls_back_when_algolia_is_down(t):
+    t.http.on("hn.algolia.com", lambda req: Response(status=502))
+    out = t.call("top_stories", {"limit": 5})  # the other API is live
+    assert out["source"] == "firebase"
+```
+
+Every test starts with a new instance, an empty KV store, no credentials
+and empty mounts, and fills in what it needs:
+
+| | |
+|---|---|
+| `t.call(tool, args)` | Call a tool; raises `ToolError` (`.kind`, `.message`) |
+| `t.ping()`, `t.restart()` | Call `ping`; start a new instance, keeping KV and mounts |
+| `t.kv.get / set / delete / list` | The particle's store |
+| `t.http.on(host, handler)` | Mock a host in `allowed_hosts`. `handler(request)` returns `Response(body, status, headers)` or `Response.json(value)`, or raises `NetworkError` |
+| `t.http.block()` | Fail on requests that aren't mocked (by default they go to the network) |
+| `t.http.requests` | What the particle sent: `method`, `url`, `headers` (lower-case names), `body`, `text`, `json()`, `live` |
+| `t.credentials.set(name, method, value)` | Configure a credential with a fake value, which mocks see |
+| `t.clock.set(time)`, `t.clock.advance(seconds)` | Control the particle's clock |
+| `t.mounts.write / read / read_bytes / list` | Files in a declared mount |
+| `t.mounts.omit(mount)` | Run without an optional mount, as if the user hadn't mapped it. Before the first call, or after `t.restart()` |
+
+Check results with plain `assert`: a failure shows both sides. Expect
+errors with `raises`:
+
+```python
+with raises(ToolError, match="404"):
+    t.call("get_repo", {"name": "gone"})
+```
+
+`@test("name")` names a test, and `@test(timeout=5)` and
+`@test(skip=True)` do what they say. A test that takes no argument gets
+no particle, which suits testing the particle's own functions
+(`from Particlefile import parse`). Packages a test file uses, including
+any that `Particlefile.py` needs when imported, go in the test file's own
+`# /// script` block. Stored credentials are never used, so mock any API
+that needs one.
+
+Only when asked for pytest, run it from a test: `particle()` is a context
+manager that gives a `t` in a new space.
+
+```python
+# pytest.test.py
+# /// script
+# dependencies = ["pytest>=8"]
+# ///
+import pytest
+from particle_test import particle, test
+
+class Fixtures:
+    @pytest.fixture
+    def t(self):
+        with particle() as t:
+            yield t
+
+@test
+def run_pytest():
+    args = ["/source/tests", "--capture=sys", "-p", "no:logging", "-p", "no:cacheprovider"]
+    assert pytest.main(args, plugins=[Fixtures()]) == 0
+```
+
+## 8. Workflow
 
 After writing `Particlefile.py`:
 
 ```sh
+particle check                          # build without registering; never prompts
+particle test                           # run *.test.py (see Testing)
 particle build                          # parse, resolve deps, introspect, register
 particle ping <name>                    # verify ping (if defined)
 particle run  <name>                    # list tools
 particle run  <name> <tool> --help      # show tool's flags
 particle run  <name> <tool> --foo=bar   # invoke it
 ```
+
+Use `particle check` while iterating: it runs the whole build and stops
+before registration, so it needs no permission approval or credentials.
 
 `particle build` walks the user through credential setup interactively
 the first time. If the build fails, the error names the phase
@@ -454,7 +539,7 @@ To expose the particle as a standalone executable (handy for Claude
 Code skills and shell use), `particle link <name> ./<name>` writes a
 launcher that forwards its args to `particle run <name>`.
 
-## 8. Worked example
+## 9. Worked example
 
 A minimal particle exposing a GitHub repo-lookup tool:
 
@@ -516,7 +601,7 @@ particle = Particle(
 )
 ```
 
-## 9. Quick reference
+## 10. Quick reference
 
 | Need | Import / call |
 |---|---|

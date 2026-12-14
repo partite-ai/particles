@@ -6,6 +6,14 @@
 //	    register it in the local state DB (default) or write a
 //	    .particle archive to CWD (--pack).
 //
+//	particle check
+//	    Run the build without registering or writing anything.
+//	    Never prompts, so it suits CI and agents.
+//
+//	particle test [filter]
+//	    Build the particle in the current directory and run its
+//	    test files (*.test.ts, *.test.py), each test in a space of its own.
+//
 //	particle ping <name>[@version]
 //	    Call a registered particle's ping handler. Exits 0 with
 //	    "ping: not implemented" when the particle didn't define
@@ -121,6 +129,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 	root.AddCommand(
 		newBuildCmd(),
 		newBuilderMCPCmd(),
+		newCheckCmd(),
 		newDeleteCmd(),
 		newImportCmd(),
 		newLinkCmd(),
@@ -131,6 +140,7 @@ func newRootCmd() (*cobra.Command, func() func()) {
 		newRunCmd(),
 		newRuntimeCmd(),
 		newServeMCPCmd(),
+		newTestCmd(),
 		newUnmountCmd(),
 	)
 	return root, func() func() { return profileFlush }

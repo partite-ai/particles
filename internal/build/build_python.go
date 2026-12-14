@@ -65,42 +65,11 @@ func buildPython(ctx context.Context, opts Options, comps *components.Components
 	var depsFiles map[string][]byte
 	var nativeLibraries int
 	if py.HasBlock && len(py.Dependencies) > 0 {
-		phaseStart(opts, PhaseResolveAndFetch)
-		pr, err := comps.PipResolveAndFetch(ctx, py.Dependencies, rt.build.Version)
-		logs = appendLog(logs, PhaseResolveAndFetch, pr)
+		deps, err := fetchPythonDeps(ctx, opts, comps, rt, py.Dependencies, &logs)
 		if err != nil {
-			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: err}
+			return nil, err
 		}
-		wheels = append(wheels, pr.Wheels...)
-		for _, w := range wheels {
-			phaseDetail(opts, PhaseResolveAndFetch, "resolved %s %s (%s)",
-				w.Name, w.Version, humanBytes(len(w.WheelBytes)))
-		}
-		// Unpack into the artifact layout while we're still in the
-		// resolve-and-fetch phase — the unpack is the dominant
-		// wall-time component for large dep sets, so the per-wheel
-		// progress and detail events naturally belong here.
-		depsFiles, err = unpackWheels(opts, wheels)
-		if err != nil {
-			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: fmt.Errorf("unpack wheels: %w", err)}
-		}
-		// Native libraries are linked with the Python engine when the
-		// particle first runs; prepare them for it now, and fail the
-		// build here if they can't link.
-		n, err := comps.PrepareNativeLibraries(ctx, rt.build, depsFiles)
-		nativeLibraries = n
-		if err != nil {
-			return nil, &Error{Phase: PhaseResolveAndFetch, Logs: logs, Cause: fmt.Errorf("prepare native libraries: %w", err)}
-		}
-		if n > 0 {
-			phaseDetail(opts, PhaseResolveAndFetch, "prepared %d native librar%s", n, plural(n, "y", "ies"))
-		}
-		// Headline pinned versions inline — useful for spotting an
-		// unexpected resolution at a glance. Cap the list at a small
-		// number; full set lands in build-info.json + Particle.lock.
-		phaseDone(opts, PhaseResolveAndFetch, "%d wheel%s: %s",
-			len(wheels), plural(len(wheels), "", "s"),
-			summarizeWheels(wheels, 6))
+		wheels, depsFiles, nativeLibraries = deps.wheels, deps.files, deps.nativeLibraries
 	}
 
 	// ---- Phase 3: typecheck (skipped) ---------------------------------
@@ -188,6 +157,55 @@ func buildPython(ctx context.Context, opts Options, comps *components.Components
 	emitArtifactDetails(opts, PhaseAssemble, result.Particle)
 	phaseDone(opts, PhaseAssemble, "%s", artifactSummary(result.Particle))
 	return result, nil
+}
+
+// pythonDeps is a set of fetched Python packages.
+type pythonDeps struct {
+	wheels          []components.PipResolvedWheel
+	files           map[string][]byte // in the artifact's layout, by path
+	nativeLibraries int
+}
+
+// fetchPythonDeps runs the resolve-and-fetch phase for the packages reqs
+// (PEP 508) ask for. It adds what the resolver printed to logs.
+func fetchPythonDeps(ctx context.Context, opts Options, comps *components.Components, rt buildRuntime, reqs []string, logs *[]Log) (*pythonDeps, error) {
+	phaseStart(opts, PhaseResolveAndFetch)
+	pr, err := comps.PipResolveAndFetch(ctx, reqs, rt.build.Version)
+	*logs = appendLog(*logs, PhaseResolveAndFetch, pr)
+	if err != nil {
+		return nil, &Error{Phase: PhaseResolveAndFetch, Logs: *logs, Cause: err}
+	}
+	deps := &pythonDeps{wheels: pr.Wheels}
+	for _, w := range deps.wheels {
+		phaseDetail(opts, PhaseResolveAndFetch, "resolved %s %s (%s)",
+			w.Name, w.Version, humanBytes(len(w.WheelBytes)))
+	}
+	// Unpack into the artifact layout while we're still in the
+	// resolve-and-fetch phase — the unpack is the dominant
+	// wall-time component for large dep sets, so the per-wheel
+	// progress and detail events naturally belong here.
+	deps.files, err = unpackWheels(opts, deps.wheels)
+	if err != nil {
+		return nil, &Error{Phase: PhaseResolveAndFetch, Logs: *logs, Cause: fmt.Errorf("unpack wheels: %w", err)}
+	}
+	// Native libraries are linked with the Python engine when the
+	// particle first runs; prepare them for it now, and fail the
+	// build here if they can't link.
+	n, err := comps.PrepareNativeLibraries(ctx, rt.build, deps.files)
+	if err != nil {
+		return nil, &Error{Phase: PhaseResolveAndFetch, Logs: *logs, Cause: fmt.Errorf("prepare native libraries: %w", err)}
+	}
+	deps.nativeLibraries = n
+	if n > 0 {
+		phaseDetail(opts, PhaseResolveAndFetch, "prepared %d native librar%s", n, plural(n, "y", "ies"))
+	}
+	// Headline pinned versions inline — useful for spotting an
+	// unexpected resolution at a glance. Cap the list at a small
+	// number; full set lands in build-info.json + Particle.lock.
+	phaseDone(opts, PhaseResolveAndFetch, "%d wheel%s: %s",
+		len(deps.wheels), plural(len(deps.wheels), "", "s"),
+		summarizeWheels(deps.wheels, 6))
+	return deps, nil
 }
 
 // summarizeWheels formats a short "<name> <ver>, <name> <ver>, …"

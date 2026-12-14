@@ -36,6 +36,7 @@ import (
 	"github.com/partite-ai/particles/internal/importscan"
 	"github.com/partite-ai/particles/internal/memfs"
 	"github.com/partite-ai/particles/internal/nodebuiltins"
+	"github.com/partite-ai/particles/internal/particletest"
 	"github.com/partite-ai/particles/internal/semver"
 	"github.com/partite-ai/particles/runtime"
 )
@@ -64,6 +65,12 @@ type Options struct {
 	// toolchains (cargo, TinyGo, ...) name their outputs how they
 	// want; the build doesn't enforce a convention.
 	Component string
+
+	// Tests also builds the source's test files (see [IsTestFile]),
+	// into Result.Tests, and leaves a JS particle unminified so its
+	// stack traces can be mapped. Otherwise a build ignores test files: they aren't
+	// scanned or type-checked, and nothing they import is fetched.
+	Tests bool
 
 	// Reporter receives structured phase events (start, progress,
 	// detail, done) in real time as the build runs. Build is
@@ -105,6 +112,9 @@ type Result struct {
 	// a registry, pack into a tarball — `archive/tar` works fine
 	// against `fs.WalkDir`).
 	Particle fs.FS
+
+	// Tests holds the built test files, when Options.Tests is set.
+	Tests []particletest.Suite
 
 	// Warnings collects non-fatal Diagnostics from any phase. Errors
 	// surface via the returned `error`.
@@ -215,6 +225,10 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 		return nil, &Error{Cause: errors.New("Options.Source is required")}
 	}
 
+	if !opts.Tests {
+		opts.Source = withoutTests(opts.Source)
+	}
+
 	var spec runtime.RuntimeSpec
 	if opts.Runtime != "" && opts.Component == "" {
 		var err error
@@ -233,7 +247,8 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	defer comps.Close(ctx)
 
 	if opts.Component != "" {
-		return buildWasm(ctx, opts, comps)
+		res, err := buildWasm(ctx, opts, comps)
+		return addTests(ctx, opts, comps, nil, res, err)
 	}
 
 	entry, kind, err := resolveEntryPoint(opts.Source, opts.EntryPoint)
@@ -261,9 +276,11 @@ func Build(ctx context.Context, opts Options) (*Result, error) {
 	}
 	rt := buildRuntime{build: build, pinned: spec.Version() != ""}
 	if lang == runtime.RuntimeJS {
-		return buildJS(ctx, opts, comps, entry, rt)
+		res, err := buildJS(ctx, opts, comps, entry, rt)
+		return addTests(ctx, opts, comps, &rt, res, err)
 	}
-	return buildPython(ctx, opts, comps, entry, rt)
+	res, err := buildPython(ctx, opts, comps, entry, rt)
+	return addTests(ctx, opts, comps, &rt, res, err)
 }
 
 // buildRuntime is the language runtime a particle is built with.
@@ -284,10 +301,28 @@ func (rt buildRuntime) spec(mustPin bool) runtime.RuntimeSpec {
 	return runtime.RuntimeSpec(rt.build.Kind)
 }
 
-// buildJS runs the JS/TS pipeline — the original six phases. Split
-// out from Build so the Python path can sit alongside without
-// language-conditional plumbing in every phase.
-func buildJS(ctx context.Context, opts Options, comps *components.Components, entry string, rt buildRuntime) (*Result, error) {
+// jsSource is a JS/TS source tree that passed the phases before
+// bundling: scanned, with its npm packages fetched, and type-checked.
+type jsSource struct {
+	scan        *importscan.Result
+	nodeModules fs.FS // nil when the source declares no npm deps
+	packages    []components.ResolvedPackage
+	warnings    []Diagnostic
+	logs        []Log
+}
+
+// bundleFS is the tree the bundler reads: source, with the fetched
+// packages at node_modules.
+func (j *jsSource) bundleFS(source fs.FS) fs.FS {
+	if j.nodeModules == nil {
+		return source
+	}
+	return mountedSourceFS{base: source, overlayName: "node_modules", overlay: j.nodeModules}
+}
+
+// prepareJS runs phases 1–3 (import-scan, resolve-and-fetch,
+// typecheck) over every JS/TS file in opts.Source.
+func prepareJS(ctx context.Context, opts Options, comps *components.Components) (*jsSource, error) {
 	var (
 		logs     []Log
 		warnings []Diagnostic
@@ -375,17 +410,52 @@ func buildJS(ctx context.Context, opts Options, comps *components.Components, en
 			len(cr.Diagnostics), plural(len(cr.Diagnostics), "", "s"))
 	}
 
+	return &jsSource{
+		scan:        scan,
+		nodeModules: nodeModules,
+		packages:    resolvedPkgs,
+		warnings:    warnings,
+		logs:        logs,
+	}, nil
+}
+
+// buildJS runs the JS/TS pipeline — the original six phases. Split
+// out from Build so the Python path can sit alongside without
+// language-conditional plumbing in every phase.
+func buildJS(ctx context.Context, opts Options, comps *components.Components, entry string, rt buildRuntime) (*Result, error) {
+	// Scan and type-check only the particle's own files: a stray one, or a
+	// helper its tests use, is no part of it. The bundler needs no
+	// telling, as it starts from the entry point.
+	roots := []string{entry}
+	if opts.Tests {
+		tests, err := findTests(opts.Source, jsTestFile)
+		if err != nil {
+			return nil, &Error{Phase: PhaseImportScan, Cause: err}
+		}
+		roots = append(roots, tests...)
+	}
+	own := opts
+	var err error
+	if own.Source, err = onlyReachable(opts.Source, roots); err != nil {
+		return nil, &Error{Phase: PhaseImportScan, Cause: err}
+	}
+	src, err := prepareJS(ctx, own, comps)
+	if err != nil {
+		return nil, err
+	}
+	scan, resolvedPkgs, warnings, logs := src.scan, src.packages, src.warnings, src.logs
+
 	// ---- Phase 4: bundle ----------------------------------------------
 	phaseStart(opts, PhaseBundle)
-	bundleFS := opts.Source
-	if nodeModules != nil {
-		bundleFS = mountedSourceFS{base: opts.Source, overlayName: "node_modules", overlay: nodeModules}
-	}
 	bundleResult, err := bundle.Bundle(bundle.Options{
-		FS:         bundleFS,
+		FS:         src.bundleFS(opts.Source),
 		EntryPoint: entry,
 		Sourcemap:  true,
-		Minify:     true,
+		// The JS runtime may shift columns in a line (it rewrites
+		// dynamic imports before running a module), so on a minified
+		// bundle's one long line a stack trace maps to the wrong
+		// source. Tests show those traces; leave them their lines.
+		Minify: !opts.Tests,
 	})
 	if err != nil {
 		return nil, wrapBundleError(err, logs)
@@ -396,6 +466,12 @@ func buildJS(ctx context.Context, opts Options, comps *components.Components, en
 		}
 		warnings = append(warnings, d)
 		phaseDetail(opts, PhaseBundle, "%s", d.Error())
+	}
+	var tests []particletest.Suite
+	if opts.Tests {
+		if tests, err = bundleTests(opts, src); err != nil {
+			return nil, err
+		}
 	}
 	phaseDone(opts, PhaseBundle, "%s", humanBytes(len(bundleResult.JS)))
 
@@ -446,6 +522,7 @@ func buildJS(ctx context.Context, opts Options, comps *components.Components, en
 
 	return &Result{
 		Particle: particle,
+		Tests:    tests,
 		Warnings: warnings,
 		Logs:     logs,
 	}, nil
@@ -495,7 +572,7 @@ func overlayVendoredPackages(nodeModules fs.FS) {
 }
 
 // validateExtractedManifest runs the Go-side cross-field gates on
-// the typed manifest returned by the runtime. Three checks:
+// the typed manifest returned by the runtime. Four checks:
 //
 //  1. SemVer 2.0.0 on `version` — shared with the registry via
 //     `internal/semver`, so a tarball that bypasses the build can't
@@ -507,6 +584,9 @@ func overlayVendoredPackages(nodeModules fs.FS) {
 //     contains "kv"), the manifest must declare it. The runtime would
 //     surface kv-error::not-declared at first use; raising it here
 //     turns that into a build-time failure with a fixable message.
+//  4. An apikey method that pins a `location` must carry the field
+//     its kind uses. The WIT record has both fields optional, so a
+//     Python particle could omit it and fail only at credential setup.
 //
 // Enumeration shape (recognized runtimes / capability categories /
 // credential-method types) is enforced by the WIT contract itself:
@@ -527,12 +607,36 @@ func validateExtractedManifest(m *runtime.Manifest, scan *importscan.Result) err
 				return fmt.Errorf("credentials.%s.hosts: %q is not in capabilities.http.allowedHosts — add it there or remove it from this credential", credName, h)
 			}
 		}
+		for methodName, method := range cred.Methods {
+			if method.APIKey == nil || method.APIKey.Location == nil {
+				continue
+			}
+			if err := validateAPIKeyLocation(method.APIKey.Location); err != nil {
+				return fmt.Errorf("credentials.%s.methods.%s.location: %w", credName, methodName, err)
+			}
+		}
 	}
 	if scan != nil {
 		for _, c := range scan.Capabilities {
 			if c == "kv" && !m.Capabilities.KVGranted() {
 				return errors.New(`source imports "@partite-ai/particle-kv" but the manifest does not declare it — add capabilities.kv = { enabled: true } to your Particlefile`)
 			}
+		}
+	}
+	return nil
+}
+
+// validateAPIKeyLocation checks that loc carries the field its kind
+// needs: `name` for header and query-param, `scheme` for auth-scheme.
+func validateAPIKeyLocation(loc *runtime.APIKeyLocation) error {
+	switch loc.Kind {
+	case runtime.APIKeyLocationHeader, runtime.APIKeyLocationQueryParam:
+		if loc.Name == "" {
+			return fmt.Errorf("kind %q requires `name`", loc.Kind)
+		}
+	case runtime.APIKeyLocationAuthScheme:
+		if loc.Scheme == "" {
+			return fmt.Errorf("kind %q requires `scheme`", loc.Kind)
 		}
 	}
 	return nil

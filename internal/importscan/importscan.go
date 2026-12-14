@@ -259,6 +259,11 @@ func loaderForExt(ext string) api.Loader {
 // interfaces via a JS-side shim.
 const hostPackagePrefix = "@partite-ai/particle-"
 
+// TestModule is the library a particle's test files import. It shares
+// the host modules' prefix but isn't one: `particle test` bundles it
+// into each test file.
+const TestModule = hostPackagePrefix + "test"
+
 // -----------------------------------------------------------------------------
 // classification
 // -----------------------------------------------------------------------------
@@ -306,6 +311,10 @@ func classifyImport(
 			Subpath:      subpath,
 			Importer:     importer,
 		})
+
+	case p == TestModule:
+		// The test library, which the build supplies to test files.
+		// It isn't a capability: nothing in a manifest declares it.
 
 	case strings.HasPrefix(p, hostPackagePrefix):
 		cap := strings.TrimPrefix(p, hostPackagePrefix)

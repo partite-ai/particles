@@ -514,7 +514,6 @@ type Particle = {
   capabilities: Capabilities;
   tools: Record<string, ToolDef>;
   ping?: () => Promise<PingResult> | PingResult;   // optional
-  tests?: TestCase[];                    // optional, for `particle test`
 };
 
 type ToolDef = {
@@ -528,14 +527,6 @@ type PingResult = {
   status: "ok" | "degraded" | "unhealthy";
   message?: string;
   details?: unknown;
-};
-
-type TestCase = {
-  name: string;
-  tool: string;
-  args: unknown;
-  expect?: unknown;                      // deep-equal compare
-  expectError?: { kind: ToolErrorKind; messageMatches?: string };
 };
 ```
 
@@ -630,7 +621,7 @@ Phase 6: pack                 (Go)         — tar { manifest.json, bundle.js, l
 
 ### Phase details
 
-**Phase 1: import-scan (Go).** Walks the source tree, parses every `.js`/`.ts` file via esbuild's Go parser API. Visits every `import` declaration and `import()` expression with a string-literal argument. Extracts npm: specifiers (each → `dep-request`); records which `particle:*` capabilities are imported.
+**Phase 1: import-scan (Go).** Parses every `.js`/`.ts` file the entry point uses, directly or not (files nothing imports, and those only tests use, are ignored here and by the typecheck), via esbuild's Go parser API. Visits every `import` declaration and `import()` expression with a string-literal argument. Extracts npm: specifiers (each → `dep-request`); records which `particle:*` capabilities are imported.
 
 Errors raised: bare specifier without `npm:` prefix; `npm:` specifier without version; computed `import()`; local import outside source tree.
 
@@ -1132,16 +1123,16 @@ Build (incrementally) and invoke `<tool>` with arguments parsed from CLI flags a
 - Flags: `--no-type-check`, `--no-cache`, `--frozen-lockfile`.
 - Output: tool result as JSON on stdout. Logs on stderr.
 
-#### `particle test <path>`
+#### `particle test [filter]`
 
-Run the particle's declared `tests` array. Each test:
-- Builds the particle
-- Instantiates the runtime
-- Calls the named tool with `args`
-- Compares result against `expect` (deep equality) or verifies `expectError`
-- Reports pass/fail with diffs
+Build the particle in the current directory and run its test files (`*.test.ts`, `*.test.py`). Each test runs in an ephemeral space, which it sets up in code and then calls the particle's tools in:
 
-Returns exit 0 if all pass, 1 otherwise.
+- The test file runs on its own language's runtime, in a sandbox separate from the particle's, with a library embedded in the CLI: `@partite-ai/particle-test` or, in Python, `particle_test`. It tests a particle in any language.
+- The libraries depend on nothing else. A test file can declare packages of its own, and Python's `particle()` context manager lets one run a framework such as pytest.
+- Each test gets new instances of both, and its own in-memory KV store, credentials and mounts, all empty. The state DB is never opened.
+- The particle's HTTP requests pass its normal policy and then go to the test, which answers them with a mock or lets them go to the network.
+
+Returns exit 0 if all pass, 1 otherwise. See `internal/particletest`.
 
 #### `particle setup <path>`
 
