@@ -160,8 +160,7 @@ const kv = {
     witKv.set(key, value);
   },
   async delete(key: string): Promise<void> {
-    // eslint-disable-next-line @typescript-eslint/no-explicit-any
-    (witKv as any)["delete"](key);
+    witKv.delete_(key);
   },
   async list(prefix: string): Promise<string[]> {
     return witKv.list(prefix);

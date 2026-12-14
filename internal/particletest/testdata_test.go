@@ -88,6 +88,15 @@ export default {
       inputSchema: any,
       handler: async () => readFile("/notes/a", "utf8").catch((e) => e.code),
     },
+    forget: {
+      description: "Delete the total",
+      inputSchema: any,
+      handler: async () => {
+        await kv.delete("total");
+        await kv.delete("never set");
+        return kv.get("total");
+      },
+    },
     stray: {
       description: "Leave a request running",
       inputSchema: any,
@@ -109,6 +118,13 @@ test("kv is seeded and read back", async (t) => {
   expect(await t.kv.list("to")).toEqual(["total"]);
   await t.kv.delete("total");
   expect(await t.kv.list()).toEqual([]);
+});
+
+test("the particle deletes a key", async (t) => {
+  await t.kv.set("total", "1");
+  await t.kv.set("other", "1");
+  expect(await t.call("forget")).toBeNull();
+  expect(await t.kv.list()).toEqual(["other"]);
 });
 
 test("each test starts empty", async (t) => {

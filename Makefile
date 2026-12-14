@@ -1001,7 +1001,7 @@ RUNTIMES_DIST    := $(DIST_DIR)/runtimes
 
 # The JS runtime has one version so far; its number is ours.
 JS_RUNTIME_VERSION := 1
-JS_RUNTIME_BUILD   := 1
+JS_RUNTIME_BUILD   := 2
 
 # runtime-json(kind,version,build,out)
 define runtime-json

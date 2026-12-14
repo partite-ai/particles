@@ -32,10 +32,8 @@ declare module "particle:host/signing@0.1.0" {
 declare module "particle:host/kv@0.1.0" {
   export function get(key: string): string | undefined;
   export function set(key: string, value: string): void;
-  // `delete` would be a reserved word as an import name; rebind.
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const del: any;
-  export { del as delete };
+  // wasm-rquickjs adds an underscore to a name that's a JS keyword.
+  export function delete_(key: string): void;
   export function list(prefix: string): string[];
 }
 
